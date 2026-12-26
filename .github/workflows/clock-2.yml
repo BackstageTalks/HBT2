@@ -1,0 +1,13 @@
+name: HBT clock 2
+# GitHub delays and skips schedules per workflow, so four files ask often and independently.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+  actions: write
+  issues: write
+jobs:
+  clock:
+    uses: ./.github/workflows/clock.yml

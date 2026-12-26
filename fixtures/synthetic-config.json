@@ -1,0 +1,60 @@
+{
+  "draw_factor": 1.4,
+  "model": {
+    "half_life": 360.0,
+    "half_life_total": 210.0,
+    "season_total": 0.55,
+    "max_age": 735.0,
+    "prior_margin": 8.1,
+    "prior_total": 2.6,
+    "newcomer": [
+      -3.6,
+      3.1
+    ],
+    "margin_cap": 12.1,
+    "home": [
+      1.6,
+      1.6
+    ],
+    "level": [
+      60.2,
+      4.1
+    ],
+    "noise_margin": 6.1,
+    "noise_total": 6.6,
+    "noise_weight": 31.0,
+    "spread": 0.95,
+    "uneven": [
+      0.26,
+      3.3
+    ]
+  },
+  "nations": {
+    "half_life": 705.0,
+    "half_life_total": 705.0,
+    "season_total": 1.0,
+    "max_age": 1605.0,
+    "prior_margin": 12.1,
+    "newcomer": null,
+    "home": [
+      2.1,
+      1.1
+    ],
+    "level": [
+      58.1,
+      4.1
+    ],
+    "uneven": [
+      0.0,
+      0.0
+    ]
+  },
+  "offer": {
+    "model_power": 0.55,
+    "market_power": 0.51,
+    "goals_weight": 0.51,
+    "goals_gap": 2.6
+  },
+  "nation_host": "wc-men:fixture-host",
+  "french_form_key": "synthetic-not-a-credential"
+}

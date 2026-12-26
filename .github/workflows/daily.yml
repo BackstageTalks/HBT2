@@ -1,0 +1,70 @@
+name: HBT daily
+# External scheduler dispatches this workflow; internal schedules are isolated in clock-*.yml.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: hbt-state
+  cancel-in-progress: false
+jobs:
+  daily:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_DAILY != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline tests
+        run: |
+          python3 -m unittest -q >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Dependencies
+        run: |
+          python3 -m pip install -q lxml==6.0.2 >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Read private state and pinned static inputs
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m sport_state pull
+      - name: Run and reserve usage before requests
+        id: run
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+          HBT_RUNTIME_CONFIG: .private/config.json
+          PULSE_PRO: ${{ vars.HBT_ODDS != 'off' && secrets.PULSE_PRO || '' }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          ODDS: ${{ vars.HBT_ODDS }}
+        run: |
+          set -u
+          options=()
+          if [ "$ODDS" = off ]; then options+=(--no-odds); fi
+          code=0
+          python3 -m hbt_daily --state state "${options[@]}" \
+            --keep-usage "python3 -m sport_state reserve" >/dev/null 2>&1 || code=$?
+          echo "status=$code time=$(date -u +%FT%TZ)"
+          if [ "$code" != 0 ]; then
+            echo "problem=true" >> "$GITHUB_OUTPUT"
+            [ "$code" = 2 ] || echo "crashed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save private state
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+          CRASHED: ${{ steps.run.outputs.crashed }}
+        run: |
+          if [ "$CRASHED" = true ]; then python3 -m sport_state crash; else python3 -m sport_state save; fi
+      - name: Send it to BlinQ
+        if: steps.run.outputs.crashed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/display.yml/dispatches" -f ref=main >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Report a problem
+        if: steps.run.outputs.problem == 'true'
+        run: echo status=problem && exit 1

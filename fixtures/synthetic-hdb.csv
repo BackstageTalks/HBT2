@@ -1,0 +1,13 @@
+event_id,league,start_utc,home_team_id,away_team_id,home_goals,away_goals
+demo:0,de-hbl,2030-01-01T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,27,28
+demo:1,de-hbl,2030-01-02T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,28,27
+demo:2,de-hbl,2030-01-03T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,29,26
+demo:3,de-hbl,2030-01-04T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,27,28
+demo:4,de-hbl,2030-01-05T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,28,27
+demo:5,de-hbl,2030-01-06T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,29,26
+demo:6,de-hbl,2030-01-07T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,27,28
+demo:7,de-hbl,2030-01-08T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,28,27
+demo:8,de-hbl,2030-01-09T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,29,26
+demo:9,de-hbl,2030-01-10T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,27,28
+demo:10,de-hbl,2030-01-11T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,28,27
+demo:11,de-hbl,2030-01-12T18:00:00+00:00,de-hbl:starvale,de-hbl:moonforge,29,26

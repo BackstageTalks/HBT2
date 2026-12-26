@@ -1,0 +1,151 @@
+from datetime import datetime, timedelta, timezone
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlparse
+
+import hbt_feed as f
+
+NOW = datetime(2026, 12, 23, tzinfo=timezone.utc)
+
+
+def match(i):
+    return {"id": i, "league": {"id": 0, "season": 2026}, "date": "2026-12-19T18:00:00.000Z", "homeTeam": {"id": 1, "name": "A"}, "awayTeam": {"id": 2, "name": "B"},
+            "state": {"score": {"current": "30 - 28", "firstHalf": "15 - 14", "secondHalf": None}, "description": "Finished"}}
+
+
+class Fake:
+    def __init__(self, left=90, fail=None):
+        self.left, self.fail, self.urls = left, fail, []
+
+    def open(self, request, timeout):
+        url = urlparse(request.full_url)
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        self.urls.append((url.path, q))
+        if self.fail:
+            raise HTTPError(request.full_url, self.fail, "secret", {}, None)
+        self.left -= 1
+        rows = [{"id": n, "name": name, "country": {"name": c}} for n, (c, name, _) in enumerate(f.LEAGUES)] if url.path == "/leagues" else \
+            [dict(match(5), state={"score": {"current": "33 - 30"}, "description": "Finished"})] if "date" in q else \
+            [match(int(q["leagueId"]) * 1000 + i) for i in range(int(q["offset"]), min(150, int(q["offset"]) + 100))]
+        answer = io.BytesIO(json.dumps({"data": rows, "pagination": {"totalCount": 150 if "leagueId" in q else len(rows)}}).encode())
+        answer.headers = {"x-ratelimit-requests-remaining": str(self.left)}
+        return answer
+
+
+class Feed(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name) / "feed"
+
+    def run_feed(self, fake, calls=7, now=NOW):
+        return f.run(self.root, "secret", now, calls, opener=fake, pause=lambda s: None)
+
+    def test_resumes_and_never_asks_a_stored_season_again(self):
+        first = self.run_feed(Fake())
+        self.assertEqual((first["requests"], first["seasons"], first["problem"]), (7, 2, None))
+        rows = list(f.read(self.root / "de-2hbl-2026.csv").values())
+        self.assertEqual((len(rows), rows[0]["score"], rows[0]["first"], rows[0]["second"]), (150, "30-28", "15-14", ""))
+        fake = Fake()
+        self.run_feed(fake)
+        self.assertEqual([u[1].get("date") for u in fake.urls[:2]], ["2026-12-23", "2026-12-22"])
+        self.assertEqual(fake.urls[2][1]["leagueId"], "2")
+        self.assertEqual(f.read(self.root / "de-2hbl-2026.csv")["5"]["score"], "33-30")      # the daily list corrects one match
+        fake = Fake()
+        self.run_feed(fake, now=NOW + timedelta(days=8))
+        self.assertEqual(fake.urls[2][1]["leagueId"], "0")     # the running season is read again after a week
+
+    def test_stops_near_the_daily_limit_and_hides_the_key(self):
+        self.assertEqual(self.run_feed(Fake(left=7), calls=50)["requests"], 2)
+        report = self.run_feed(Fake(fail=403), calls=50)
+        self.assertEqual((report["requests"], report["problem"]), (1, "feed: HTTP 403 at /matches"))
+        self.assertNotIn("secret", str(report))
+
+    def test_history_leaves_requests_for_the_later_runs_of_the_day(self):
+        self.run_feed(Fake())
+        fake = Fake(left=f.DAY_RESERVE + 4)
+        report = self.run_feed(fake, calls=60)
+        self.assertEqual((fake.left, report["problem"]), (f.DAY_RESERVE, None))
+        fake = Fake(left=f.DAY_RESERVE - 1)
+        self.run_feed(fake, calls=60)
+        self.assertEqual([set(u[1]) & {"date", "leagueId"} for u in fake.urls], [{"date"}, {"date"}])
+
+    def test_unread_matches_of_the_day_are_a_problem(self):
+        self.assertIn("429", self.run_feed(Fake(fail=429))["problem"])
+        self.assertIn("near", self.run_feed(Fake(left=6))["problem"])
+
+    def test_an_empty_page_before_the_end_is_not_complete(self):
+        fake, real = Fake(), Fake.open
+        def cut(request, timeout):
+            answer = real(fake, request, timeout)
+            if "offset=100" in request.full_url:
+                headers, answer = answer.headers, io.BytesIO(json.dumps({"data": [], "pagination": {"totalCount": 150}}).encode())
+                answer.headers = headers
+            return answer
+        fake.open = cut
+        report = self.run_feed(fake)
+        self.assertEqual((report["seasons"], "empty page" in report["problem"]), (0, True))
+
+    def test_a_list_without_its_length_is_not_complete(self):
+        fake, real = Fake(), Fake.open
+        def cut(request, timeout):
+            answer = real(fake, request, timeout)
+            body = json.loads(answer.read())
+            headers, answer = answer.headers, io.BytesIO(json.dumps({"data": body["data"]}).encode())
+            answer.headers = headers
+            return answer
+        fake.open = cut
+        self.assertIn("totalCount", self.run_feed(fake)["problem"])
+
+
+class Load(unittest.TestCase):
+    def test_results_fixtures_and_called_off(self):
+        base = dict(first="", second="", week="3")
+        rows = {str(i): dict(base, id=str(i), start_utc=f"2026-{9 + i // 28 % 3:02}-{i % 28 + 1:02}T{i % 5 + 15}:00:00.000Z", home_id=str(i % 9), home=f"T{i % 9} ",
+                             away_id=str(10 + i % 7), away=f"T{10 + i % 7}", status="Finished", score="30-28") for i in range(130)}
+        extra = dict(base, home_id="1", home="T1", away_id="12", away="T12", score="")
+        rows |= {"900": dict(extra, id="900", start_utc="2026-12-26T15:00:00.000Z", status="Not started"),
+                 "901": dict(extra, id="901", start_utc="2026-12-27T15:00:00.000Z", status="Not started", week="Final"),
+                 "902": dict(extra, id="902", start_utc="2026-12-20T15:00:00.000Z", status="Cancelled")}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            f.store(root / "no-eliteserien-2026.csv", rows)
+            f.store(root / "de-hbl-2026.csv", rows)              # official elsewhere
+            f.store(root / "pl-superliga-2026.csv", {"1": rows["1"]})      # too little history
+            results, fixtures, teams, off = f.load(root, NOW)
+        self.assertEqual({r["league"] for r in results}, {"no-eliteserien"})
+        self.assertEqual([(x["event_id"], x["phase"]) for x in fixtures], [("hh:900", "regular"), ("hh:901", "playoff")])
+        self.assertEqual((off, teams["no-eliteserien:1"]), ({"hh:902"}, {"name": "T1", "aliases": ["T1"]}))
+
+    def test_history_needs_120_played_matches(self):
+        r = dict(first="", second="", week="3", home_id="1", home="A", away_id="2", away="B", status="Finished", score="30-28")
+        rows = {str(i): dict(r, id=str(i), start_utc=f"2026-{10 + i // 28 % 2}-{i % 28 + 1:02}T{10 + i // 56}:00:00.000Z") for i in range(120)}
+        def size(more):
+            with tempfile.TemporaryDirectory() as folder:
+                f.store(Path(folder) / "no-eliteserien-2026.csv", {**rows, **more})
+                return len(f.load(Path(folder), NOW)[0])
+        self.assertEqual(size({}), 120)
+        self.assertEqual(size({"0": dict(rows["0"], start_utc="2027-01-02T18:00:00.000Z")}), 0)
+        self.assertEqual(size({"0": dict(rows["1"], id="0", start_utc=rows["1"]["start_utc"].replace("Z", "+00:00"))}), 0)
+
+    def test_the_same_match_counts_once_for_the_history(self):
+        r = dict(first="", second="", week="3", start_utc="2026-10-02T18:00:00.000Z", home_id="1", home="A", away_id="2", away="B", status="Finished", score="30-28")
+        with tempfile.TemporaryDirectory() as folder:
+            f.store(Path(folder) / "no-eliteserien-2026.csv", {str(i): dict(r, id=str(i)) for i in range(130)})
+            self.assertEqual(f.load(Path(folder), NOW)[0], [])
+
+    def test_only_sixty_minutes_count(self):
+        r = dict(status="Finished after extra time", score="35-34", first="14-15", second="15-14")
+        self.assertEqual(f.regulation(r), (29, 29))
+        self.assertIsNone(f.regulation(dict(r, second="")))
+        self.assertEqual(f.regulation(dict(r, status="Finished")), (35, 34))        # the halves came late
+        self.assertIsNone(f.regulation(dict(r, status="Finished", score="10-0", first="", second="")))
+        self.assertIsNone(f.regulation(dict(r, status="Not started")))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,8 @@
+event_id,league,start_utc,home_team_id,away_team_id,home_goals,away_goals
+D001,demo,2025-01-01T18:00:00Z,alpha,beta,32,28
+D002,demo,2025-01-02T18:00:00Z,beta,alpha,29,30
+D003,demo,2025-01-03T18:00:00Z,alpha,beta,31,31
+D004,demo,2025-01-04T18:00:00Z,beta,alpha,31,28
+D005,demo,2025-01-05T18:00:00Z,alpha,beta,35,27
+D006,demo,2025-01-06T18:00:00Z,beta,alpha,29,29
+D007,demo,2025-01-07T18:00:00Z,alpha,beta,33,26

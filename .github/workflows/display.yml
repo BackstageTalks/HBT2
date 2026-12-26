@@ -1,0 +1,26 @@
+name: HBT display
+# This path is part of the BlinQ identity contract.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency: hbt-display
+jobs:
+  publish:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_DISPLAY != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read private display inputs
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m sport_state display
+      - name: Publish with workflow identity
+        run: |
+          python3 -m hbt_display --state state --publish >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo "status=ok time=$(date -u +%FT%TZ)"

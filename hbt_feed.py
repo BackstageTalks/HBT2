@@ -1,0 +1,233 @@
+"""Results and fixtures of many leagues from Handball Highlights API (RapidAPI, free plan, 100 requests a day).
+
+python -m hbt_feed --folder state/feed [--calls 60]
+
+hbt_daily.py runs it. First the matches of yesterday and today in every league, then the missing or old seasons until the
+budget of the run is used; the next run continues. Each file <league>-<season>.csv keeps the provider's ids, names, status
+and goals by halves. load() turns the files into the results, fixtures and teams of hbt_daily.py. The key is never printed.
+"""
+import argparse
+import csv
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+import io
+import json
+import os
+from pathlib import Path
+import re
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+HOST = "handball-highlights-api.p.rapidapi.com"
+RESERVE = 5         # requests left for a person
+DAY_RESERVE = 30    # requests the history leaves for today's matches in the later runs of the day
+MIN_HISTORY = 120   # finished matches a league needs before the model may price it
+OFFICIAL = {"de-hbl", "dk-herreligaen"}     # these come from the official pages; here they only check the source
+PAGE = 100
+FIELDS = ("id", "start_utc", "home_id", "home", "away_id", "away", "status", "score", "first", "second", "week")
+# Leagues the Slovak bookmakers price most, in this order: (country, provider's name, our id).
+LEAGUES = [
+    ("Germany", "2. Bundesliga", "de-2hbl"), ("Norway", "Eliteserien", "no-eliteserien"), ("Poland", "Superliga", "pl-superliga"),
+    ("Portugal", "Andebol 1", "pt-andebol1"), ("Switzerland", "NLA", "ch-nla"), ("Hungary", "NB I", "hu-nb1"),
+    ("Czech Republic", "Extraliga", "cz-extraliga"), ("Slovakia", "Extraliga", "sk-extraliga"), ("Austria", "HLA", "at-hla"),
+    ("Slovenia", "1. A DRL", "si-1drl"), ("Romania", "Liga Națională", "ro-liga"), ("Croatia", "Premijer liga", "hr-premijer"),
+    ("France", "Proligue", "fr-proligue"), ("Sweden", "Allsvenskan", "se-allsvenskan"), ("Denmark", "1. Division", "dk-1division"),
+    ("Spain", "División de Honor Plata", "es-plata"), ("Norway", "1. Division", "no-1division"),
+    ("Germany", "Bundesliga Women", "de-women"), ("Germany", "2. Bundesliga Women", "de-2women"), ("France", "LFH Division 1 Women", "fr-women"),
+    ("Denmark", "Kvindeligaen Women", "dk-women"), ("Norway", "Eliteserien Women", "no-women"), ("Sweden", "Handbollsligan Women", "se-women"),
+    ("Hungary", "NB I Women", "hu-women"), ("Spain", "División de Honor Women", "es-women"), ("Poland", "Superliga Women", "pl-women"),
+    ("Norway", "1. Division Women", "no-1women"), ("Russia", "Superleague", "ru-superleague"), ("Russia", "Super League Women", "ru-women"),
+    ("Iceland", "Úrvalsdeild", "is-urvalsdeild"), ("Netherlands", "Eredivisie", "nl-eredivisie"), ("Ukraine", "Superleague", "ua-superleague"),
+    ("World", "World Championship", "wc-men"),      # hbt_nations.py
+    ("Germany", "Bundesliga", "de-hbl"), ("Denmark", "Herreligaen", "dk-herreligaen")]      # the last two check the source against HDB
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Stop(Exception):
+    """The source does not answer as expected."""
+
+
+class Budget(Exception):
+    """Normal end: the free requests are used."""
+
+
+def ask(path, key, opener=None, **query):
+    request = Request(f"https://{HOST}{path}?{urlencode(query)}", headers={
+        "x-rapidapi-key": key, "x-rapidapi-host": HOST, "Accept": "application/json", "User-Agent": "BlinQ-HBT/1.0"})
+    try:
+        with (opener or build_opener(NoRedirect())).open(request, timeout=60) as answer:
+            left = answer.headers.get("x-ratelimit-requests-remaining")
+            body = json.loads(answer.read())
+    except HTTPError as error:
+        if error.code == 429:
+            raise Budget("the plan's limit is used, HTTP 429") from None
+        raise Stop(f"HTTP {error.code} at {path}") from None
+    except (OSError, ValueError) as error:
+        raise Stop(f"{type(error).__name__} at {path}") from None
+    if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+        raise Stop(f"unexpected answer at {path}")
+    return body, int(left) if left and left.isdecimal() else None
+
+
+def row(m):
+    s = (m.get("state") or {})
+    score = s.get("score") or {}
+    clean = lambda v: re.sub(r"\s", "", v) if isinstance(v, str) else ""
+    return dict(zip(FIELDS, (m["id"], m["date"], m["homeTeam"]["id"], m["homeTeam"]["name"], m["awayTeam"]["id"], m["awayTeam"]["name"],
+                             s.get("description") or "", clean(score.get("current")), clean(score.get("firstHalf")), clean(score.get("secondHalf")),
+                             m.get("week") or "")))
+
+
+def write(path, text):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def season_of(now):
+    return now.year if now.month >= 7 else now.year - 1
+
+
+def read(path):
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8", newline="") as source:
+        return {r["id"]: r for r in csv.DictReader(source)}
+
+
+def store(path, rows):
+    out = io.StringIO()
+    table = csv.DictWriter(out, FIELDS, lineterminator="\n")
+    table.writeheader()
+    table.writerows(sorted(rows.values(), key=lambda r: (r["start_utc"], int(r["id"]))))
+    write(path, out.getvalue())
+
+
+def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
+    folder.mkdir(parents=True, exist_ok=True)
+    index = folder / "index.json"
+    state = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {"ids": {}, "seasons": {}}
+    spent, left, report, problem, current, today = 0, None, [], None, season_of(now), False
+
+    def pages(path, reserve=RESERVE, **query):
+        """All rows of one list. The answer that reports the end of the daily limit is still used."""
+        nonlocal spent, left
+        rows, total, offset = [], None, 0
+        while total is None or offset < total:
+            if spent >= calls or left is not None and left <= reserve or reserve > RESERVE and spent and left is None:
+                raise Budget("budget of this run used" if spent >= calls else "daily limit of the plan is near")
+            if spent:
+                pause(1.2)
+            spent += 1
+            body, left = ask(path, key, opener, limit=PAGE, offset=offset, **query)
+            total = (body.get("pagination") or {}).get("totalCount")
+            if type(total) is not int:
+                raise Stop(f"no totalCount at {path}")
+            rows += body["data"]
+            offset += PAGE
+            if not body["data"] and len(rows) < total:
+                raise Stop(f"an empty page before the end at {path}")
+        return rows
+
+    try:
+        if len(state["ids"]) < len(LEAGUES):
+            found = {((x.get("country") or {}).get("name"), x.get("name")): x["id"] for x in pages("/leagues")}
+            state["ids"] = {ours: found[(c, n)] for c, n, ours in LEAGUES if (c, n) in found}
+            report += [f"unknown league {c} / {n}" for c, n, _ in LEAGUES if (c, n) not in found]
+        ours = {v: k for k, v in state["ids"].items()}
+        for day in (now.date(), now.date() - timedelta(days=1)):
+            changed = {}
+            for m in pages("/matches", date=str(day)):
+                league, year = ours.get(m["league"]["id"]), m["league"].get("season")
+                if league and f"{league}-{year}" in state["seasons"]:
+                    changed.setdefault(f"{league}-{year}", {})[str(m["id"])] = row(m)
+            for name, rows in changed.items():
+                store(folder / f"{name}.csv", read(folder / f"{name}.csv") | rows)
+            report.append(f"{day}: {sum(map(len, changed.values()))} matches of our leagues")
+        today = True
+        for season in range(current, current - back - 1, -1):
+            for _, _, league in LEAGUES:
+                name, done = f"{league}-{season}", state["seasons"].get(f"{league}-{season}")
+                if league not in state["ids"] or done and (season < current or (now - datetime.fromisoformat(done["read"])).days < 7):
+                    continue
+                rows = {str(m["id"]): row(m) for m in pages("/matches", DAY_RESERVE, leagueId=state["ids"][league], season=season)}
+                store(folder / f"{name}.csv", rows)
+                state["seasons"][name] = {"read": now.isoformat(), "matches": len(rows)}
+                report.append(f"{name}: {len(rows)}")
+    except Budget as stop:
+        report.append(f"stopped: {stop}")
+        if not today:       # the history may wait, the matches of the day may not
+            problem = f"feed: the matches of the day were not read: {stop}"
+    except Stop as stop:
+        problem = f"feed: {stop}"
+    write(index, json.dumps(state, indent=1, ensure_ascii=False, sort_keys=True) + "\n")
+    return {"requests": spent, "seasons": len(state["seasons"]), "problem": problem, "report": report}
+
+
+def regulation(r):
+    """Goals after 60 minutes, or None. After extra time or penalties only the two halves say it.
+    In a match that has just ended the halves lag behind the score, so there the score counts."""
+    pair = lambda text: tuple(map(int, text.split("-"))) if re.fullmatch(r"\d{1,2}-\d{1,2}", text) else None
+    first, second, score = map(pair, (r["first"], r["second"], r["score"]))
+    if not r["status"].startswith("Finished"):
+        return None
+    if r["status"] != "Finished":
+        score = (first[0] + second[0], first[1] + second[1]) if first and second else None
+    return score if score and sum(score) >= 30 else None      # less is a forfeit
+
+
+def load(folder, now):
+    """Results, fixtures, teams and called off matches of the leagues that have enough history."""
+    results, fixtures, teams, off = [], [], {}, set()
+    every = {}
+    for path in sorted(folder.glob("*-20??.csv")):
+        league = path.stem[:-5]
+        if league in {x[2] for x in LEAGUES} - OFFICIAL:
+            every.setdefault(league, {}).update(read(path))
+    for league, rows in every.items():
+        done = {k: regulation(r) for k, r in rows.items()}
+        when = lambda r: datetime.fromisoformat(r["start_utc"].replace("Z", "+00:00"))
+        if len({(when(r), r["home_id"], r["away_id"]) for k, r in rows.items() if done[k] and when(r) <= now and r["home_id"] != r["away_id"]}) < MIN_HISTORY and league != "wc-men":
+            continue
+        played = Counter()
+        for k, r in sorted(rows.items(), key=lambda x: x[1]["start_utc"]):
+            start = datetime.fromisoformat(r["start_utc"].replace("Z", "+00:00"))
+            home, away = f"{league}:{r['home_id']}", f"{league}:{r['away_id']}"
+            if home == away:
+                continue
+            e = dict(event_id=f"hh:{k}", league=league, start_utc=start, home_team_id=home, away_team_id=away)
+            for team, name in ((home, r["home"]), (away, r["away"])):
+                known = teams.setdefault(team, {"name": name.strip(), "aliases": []})
+                known["name"] = re.sub(r" Women$", "", name.strip())     # the league already says it
+                known["aliases"] = sorted({*known["aliases"], name.strip()})
+            if done[k]:
+                key = start, home, away
+                played[key] += 1
+                if start <= now and played[key] == 1:
+                    results.append(dict(e, home_goals=done[k][0], away_goals=done[k][1]))
+            elif r["status"] in ("Cancelled", "Awarded", "Abandoned"):
+                off.add(e["event_id"])
+            elif r["status"] == "Not started":
+                fixtures.append(dict(e, start_utc=start.isoformat(), phase="regular" if r["week"] in ("",) or r["week"].isdigit() else "playoff"))
+    return results, fixtures, teams, off
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--folder", type=Path, required=True)
+    parser.add_argument("--calls", type=int, default=60)
+    a = parser.parse_args()
+    key = os.environ.get("RAPIDAPI_KEY", "").strip()
+    if not key:
+        raise SystemExit("RAPIDAPI_KEY missing, no request sent")
+    print(json.dumps(run(a.folder, key, datetime.now(timezone.utc), a.calls), indent=1, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

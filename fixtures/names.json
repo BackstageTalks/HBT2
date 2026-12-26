@@ -1,0 +1,30 @@
+{
+  "leagues": {
+    "nike-sk": {
+      "Germany men": "de-hbl",
+      "Germany 2. Bundesliga Women": "de-2women",
+      "MS 2027": "wc-men"
+    },
+    "fortuna-sk": {
+      "1. Nemecko - muži": "de-hbl"
+    },
+    "tipsport": {
+      "Německá liga": "de-hbl",
+      "MS 2027": "wc-men"
+    }
+  },
+  "teams": {
+    "wc-men:fixture-host": [
+      "Hostzia"
+    ],
+    "wc-men:fixture-river": [
+      "Riverria"
+    ],
+    "wc-men:fixture-north": [
+      "Nordellia"
+    ],
+    "wc-men:fixture-plain": [
+      "Plainland"
+    ]
+  }
+}

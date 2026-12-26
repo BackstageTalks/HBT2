@@ -1,0 +1,74 @@
+{
+  "de-hbl:starvale": {
+    "name": "AC Starvale",
+    "aliases": [
+      "Starvale"
+    ]
+  },
+  "de-hbl:moonforge": {
+    "name": "BC Moonforge",
+    "aliases": [
+      "Moonforge"
+    ]
+  },
+  "de-hbl:dammerhain": {
+    "name": "Frisch Auf Dämmerhain",
+    "aliases": [
+      "Frisch Auf Dammerhain"
+    ]
+  },
+  "de-hbl:dreamridge": {
+    "name": "HC Dreamridge",
+    "aliases": [
+      "Dreamridge"
+    ]
+  },
+  "se-handbollsligan:aurora": {
+    "name": "Aurora HC",
+    "aliases": [
+      "Aurora HK"
+    ]
+  },
+  "se-handbollsligan:frosthaven": {
+    "name": "Frosthaven",
+    "aliases": [
+      "Frosthaven IF HF"
+    ]
+  },
+  "dk-herreligaen:frostcliff": {
+    "name": "Frostcliff",
+    "aliases": [
+      "FCG"
+    ]
+  },
+  "de-hbl:ashvale": {
+    "name": "Ashvale",
+    "aliases": [
+      "ASV"
+    ]
+  },
+  "fr-starligue:plumvale": {
+    "name": "Plumvale",
+    "aliases": [
+      "PLUC"
+    ]
+  },
+  "es-asobal:embercliff": {
+    "name": "Embercliff",
+    "aliases": [
+      "BM Embercliff"
+    ]
+  },
+  "dk-herreligaen:stardrift": {
+    "name": "Stardrift",
+    "aliases": [
+      "Stardrift AGF"
+    ]
+  },
+  "dk-herreligaen:northmeadow": {
+    "name": "Northmeadow",
+    "aliases": [
+      "Northmeadow"
+    ]
+  }
+}

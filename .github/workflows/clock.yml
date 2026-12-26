@@ -1,0 +1,38 @@
+name: HBT clock
+# Called by clock-1 to clock-4. Starts daily.yml when the run of the current slot is missing (hbt_clock.py).
+on:
+  workflow_call:
+permissions:
+  contents: read
+  actions: write
+  issues: write
+jobs:
+  clock:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_DAILY != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: hbt-clock      # two clocks must not start the same run
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          exec 2>/dev/null
+          trap 'echo status=failed' ERR
+          runs=repos/$GITHUB_REPOSITORY/actions/workflows/daily.yml
+          gh api "$runs/runs?branch=main&per_page=20" > runs.json
+          gh api "${runs/daily/display}/runs?branch=main&per_page=10" > display.json
+          answer=$(python3 hbt_clock.py runs.json display.json)
+          echo "$answer"
+          if [ "$answer" = due ]; then gh api -X POST "$runs/dispatches" -f ref=main; sleep 20; fi      # until the next clock can see it
+          if [ "$answer" = resend ]; then gh api -X POST "${runs/daily/display}/dispatches" -f ref=main; sleep 20; fi
+          case "$answer" in failed*)      # one open issue is the alarm for the owner
+            open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq '[.[]|select(.title=="HBT: denný beh zlyháva")]|length')
+            if [ "$open" = 0 ]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="HBT: denný beh zlyháva" \
+                -f body="V jednom termíne zlyhali dva behy ($answer). Ďalší termín sa skúsi sám. Po oprave issue zavri." > /dev/null
+            fi ;;
+          esac
