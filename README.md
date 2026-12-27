@@ -29,9 +29,15 @@ Before cutover record the state commit, manifest checksums and row counts. Confi
 The manual `ash-research.yml` workflow is off unless the independent
 `HBT_ASH_RESEARCH=on` switch and the existing split switch are both enabled.
 It has no cron, board publishing, model updates, paid balance purchase, public
-data, or artifacts. Use `mode=proof` first: only the free [account endpoint](https://api.sh/docs)
-runs, and only numeric quota/headroom and fixed status/time are logged when
-the response proves the expected free-only account and limits.
+data, or artifacts. Explicitly select exactly one of the separately configured
+HBT-only GitHub Secrets with `key_slot=ASH_T` or `key_slot=ASH_M`; the
+default `select` is refused. The chosen value alone is passed to the proof
+and harvest provider steps, never to state-writing steps. A missing chosen
+value stops before network access; no `ASH_K` fallback, automatic key
+switching, combining or cross-sport credential reuse. Use `mode=proof`
+first: only the free [account endpoint](https://api.sh/docs) runs, and only
+numeric quota/headroom and fixed status/time are logged when the response
+proves the expected free-only account and limits.
 
 Before an owner-approved `harvest` dispatch, the owner must check the billing
 account is free-only, its auto top-up is **OFF**, hard daily and monthly
@@ -49,7 +55,8 @@ Research query claims are committed privately before calls, under the same
 state writer lock. Every request is sequential; first error, unknown charge,
 wrong date/scope, missing raw usable period evidence or unexpected balance
 change stops the pilot. Partial success is retained privately; a previously
-claimed date/scope is never bought again by this workflow. In particular,
+claimed date/scope is never bought again by this workflow, even when another
+HBT key is selected. In particular,
 an interrupted run requires manual review of the claim and provider receipt,
 not an automatic retry. [Free re-fetch](https://api.sh/docs) of a prior
 request may be possible for 30 days using its exact known request id; it is
