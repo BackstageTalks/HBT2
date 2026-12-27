@@ -1,0 +1,84 @@
+name: HBT external results research
+# Manual-only, no publication, data/model/board change, artifacts or PR dispatch.
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Explicit HDB-assigned provider (no fallback)
+        type: choice
+        options: ['select', 'apisports', 'broadage']
+        required: true
+        default: 'select'
+      mode:
+        description: API-Sports proof (quota-free) or one past-date research call
+        type: choice
+        options: ['proof', 'harvest']
+        required: true
+        default: 'proof'
+      requested_date:
+        description: Exact UTC past date for harvest only (YYYY-MM-DD)
+        type: string
+        default: ''
+      hdb_key_confirmed:
+        description: Selected key is assigned only to HDB for this provider
+        type: boolean
+        default: false
+      free_included_confirmed:
+        description: Owner verified free access, no subscription/overage/top-up, and rights to retain normalized private research evidence
+        type: boolean
+        default: false
+      broadage_spanish_trial_confirmed:
+        description: Dashboard verifies active free trial, Spanish men's first league, included results endpoint and authorized HTTPS API host
+        type: boolean
+        default: false
+      broadage_tournament_id:
+        description: Exact dashboard Spanish men's first league handball tournament ID
+        type: string
+        default: ''
+      broadage_remaining:
+        description: Verified remaining included results requests in account dashboard (at least one)
+        type: string
+        default: ''
+      broadage_verified_utc:
+        description: Dashboard entitlement and quota verification time in UTC (last 10 minutes)
+        type: string
+        default: ''
+      broadage_trial_end_utc:
+        description: Verified trial end time in UTC
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: hbt-state
+  cancel-in-progress: false
+jobs:
+  research:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_EXT_RESEARCH == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Synthetic checks only
+        run: python3 -m unittest -q test_hbt_external_research
+      - name: Selected bounded HDB provider
+        env:
+          SPORT_SPLIT_ENABLED: ${{ vars.SPORT_SPLIT_ENABLED }}
+          HBT_EXT_RESEARCH: ${{ vars.HBT_EXT_RESEARCH }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ inputs.mode == 'harvest' && secrets.SPORT_DATA_TOKEN || '' }}
+          HBT_EXT_SELECTED_KEY: ${{ (inputs.source == 'apisports' && secrets.HBT_APISPORTS_KEY) || (inputs.source == 'broadage' && secrets.HBT_BROADAGE_KEY) || '' }}
+          HBT_EXT_SOURCE: ${{ inputs.source }}
+          HBT_EXT_MODE: ${{ inputs.mode }}
+          HBT_EXT_DATE: ${{ inputs.requested_date }}
+          HDB_KEY_CONFIRMED: ${{ inputs.hdb_key_confirmed }}
+          FREE_INCLUDED_CONFIRMED: ${{ inputs.free_included_confirmed }}
+          BROADAGE_API_BASE: ${{ vars.HBT_BROADAGE_API_BASE }}
+          BROADAGE_SPANISH_TRIAL_CONFIRMED: ${{ inputs.broadage_spanish_trial_confirmed }}
+          BROADAGE_TOURNAMENT_ID: ${{ inputs.broadage_tournament_id }}
+          BROADAGE_REMAINING: ${{ inputs.broadage_remaining }}
+          BROADAGE_VERIFIED_UTC: ${{ inputs.broadage_verified_utc }}
+          BROADAGE_TRIAL_END_UTC: ${{ inputs.broadage_trial_end_utc }}
+        run: python3 -m hbt_external_research
