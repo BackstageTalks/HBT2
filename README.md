@@ -58,3 +58,44 @@ and receipt are private research evidence, not canonical HDB data. Identity
 and score/period arithmetic must be verified before an offline HDB import.
 Only new claim/response/receipt paths under `research/api-sh-handball/` may
 be added to the existing private state branch. No old rows are replaced.
+
+## Optional Pulse historical result research (manual, inactive)
+
+`pulse-results-research.yml` is a private research collector, not a new daily
+board or settlement path. It requires `SPORT_SPLIT_ENABLED=on`, a separate
+`HBT_PULSE_RESEARCH=on` gate, the exact private HBT data repository, the HBT-only
+`PULSE_PRO` secret and explicit confirmation of that account's included plan.
+The first pilot is one page each from three documented result endpoints
+(Tipsport, DOXXbet SK and Winamax FR); an explicitly selected bound of up to
+three pages each permits at most nine requests in a Bratislava calendar day.
+No automatic retries, key switching, new crons or production changes. It shares
+the existing `hbt-state` concurrency group; it does not change the ordinary
+`usage.json` counter and leaves headroom for an ordinary 39-call reservation.
+Ordinary price collection counts the same-day durable research receipts before
+its existing reservation, so ordinary calls plus research attempts never exceed
+the same local 160/day HBT cap. Corrupt receipts stop price requests; even a
+crash after a receipt retains its reservation.
+Research never consumes another sport's key or local budget.
+
+A successful rate header identifies a per-second pacing window, not a monthly
+quota or plan proof; the owner confirms the active included HBT account before
+running. Missing/inconsistent headers, HTTP errors including 429, unknown page
+shape, repeated IDs, state conflicts or a failed private receipt push stop the
+collector. A day with any prior research receipt is not replayed. Each physical
+attempt has an immutable private receipt before the network request, and each
+successful verified page stores a compact private gzip record under
+`research/pulse-handball/`. No provider names or payloads are printed to the
+public workflow logs and no CI artifacts are uploaded. Only status, counts and
+time are reported. Receipt and page pushes are checked against the exact
+private branch head, with no force push.
+
+The result archive is typically only the previous 30 days, and differs by
+bookmaker. Provider result status, score, kickoff and two-half arithmetic are
+validated conservatively; ambiguous halves are held, not guessed. All entries
+remain unlinked research evidence, never automatic canonical HDB results or
+issued predictions. Review exact match identity, official final/period scores
+and license/provenance before a later separately validated NULL-only HDB import.
+Endpoint references: https://api.pulsescore.net/api/tipsport/doc,
+https://api.pulsescore.net/api/doxxbet-sk/doc,
+https://api.pulsescore.net/api/winamax/doc and
+https://pulsescore.net/blog/getting-started-with-pulsescore-api.

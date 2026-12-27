@@ -1,0 +1,44 @@
+name: HBT Pulse results research
+# Manual research only, no scheduled or pull-request trigger.
+on:
+  workflow_dispatch:
+    inputs:
+      pro_confirmed:
+        description: Assigned HBT PULSE_PRO account is active and included requests confirmed
+        type: boolean
+        required: true
+        default: false
+      pages_per_book:
+        description: Initial pilot 1 page each (max 3, total max 9 calls)
+        type: choice
+        options: ['1', '2', '3']
+        required: true
+        default: '1'
+permissions:
+  contents: read
+concurrency:
+  group: hbt-state
+  cancel-in-progress: false
+jobs:
+  research:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_PULSE_RESEARCH == 'on' && inputs.pro_confirmed == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline tests
+        run: |
+          python3 -m unittest -q >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Reserve and save private HBT evidence
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+          PULSE_PRO: ${{ secrets.PULSE_PRO }}
+          HBT_PULSE_RESEARCH: ${{ vars.HBT_PULSE_RESEARCH }}
+          SPORT_SPLIT_ENABLED: ${{ vars.SPORT_SPLIT_ENABLED }}
+          PRO_CONFIRMED: ${{ inputs.pro_confirmed }}
+          PAGES_PER_BOOK: ${{ inputs.pages_per_book }}
+        run: python3 -m hbt_pulse_research
