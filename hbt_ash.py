@@ -93,6 +93,26 @@ class Spec:
         return ARCHIVE / self.key / (day + "." + suffix)
 
 
+KEY_SLOTS = frozenset(("ASH_T", "ASH_M"))
+SELECTED_KEY_ENV = "HBT_ASH_SELECTED_KEY"
+
+
+def validate_key_slot(env):
+    # The manual selector is independent of date/scope claims. A different
+    # slot must never create a new reservation namespace.
+    if env.get("HBT_ASH_KEY_SLOT") not in KEY_SLOTS:
+        raise Hold("select-one-key")
+
+
+def selected_key(env):
+    """Accept only the single workflow-selected value; never read fallback keys."""
+    validate_key_slot(env)
+    value = env.get(SELECTED_KEY_ENV)
+    if not isinstance(value, str) or not value or value.strip() != value:
+        raise Hold("missing-selected-key")
+    return value
+
+
 def spec_from_env(env, now):
     if (env.get("GITHUB_REPOSITORY") != CODE_REPO or
         env.get("GITHUB_REF") != "refs/heads/main" or
@@ -100,6 +120,7 @@ def spec_from_env(env, now):
         env.get("GITHUB_RUN_ATTEMPT") != "1" or
         not re.fullmatch(r"[1-9][0-9]{0,19}", env.get("GITHUB_RUN_ID", ""))):
         raise Hold("wrong-runtime")
+    validate_key_slot(env)
     mode = env.get("HBT_ASH_MODE", "")
     start, end = env.get("HBT_ASH_FROM", ""), env.get("HBT_ASH_TO", "")
     cat, tour = env.get("HBT_ASH_CATEGORY", ""), env.get("HBT_ASH_TOURNAMENT", "")
@@ -383,7 +404,9 @@ def main():
         if args.command == "plan":
             print(f"status=ok requested_days={len(spec.days)} time={now_utc().isoformat()}")
             return 0
-        get = Transport(os.environ.get("ASH_K"))
+        key = selected_key(os.environ)
+        os.environ.pop(SELECTED_KEY_ENV, None)
+        get = Transport(key)
         if args.command == "quota":
             p = account(get, now_utc(), len(spec.days) or 1)
             print(f"status=ok free={p.free} daily_headroom={p.daily} monthly_headroom={p.monthly} time={now_utc().isoformat()}")

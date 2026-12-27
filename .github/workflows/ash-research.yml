@@ -3,6 +3,12 @@ name: Handball API.SH research
 on:
   workflow_dispatch:
     inputs:
+      key_slot:
+        description: Explicitly choose one HBT-only API.SH secret; never combine or fallback
+        type: choice
+        options: ['select', 'ASH_T', 'ASH_M']
+        required: true
+        default: 'select'
       mode:
         type: choice
         options: [proof, harvest]
@@ -38,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
+      HBT_ASH_KEY_SLOT: ${{ inputs.key_slot }}
       HBT_ASH_MODE: ${{ inputs.mode }}
       HBT_ASH_FROM: ${{ inputs.from_date }}
       HBT_ASH_TO: ${{ inputs.to_date }}
@@ -56,7 +63,7 @@ jobs:
         run: python3 -m hbt_ash plan
       - name: Free account proof
         env:
-          ASH_K: ${{ secrets.ASH_K }}
+          HBT_ASH_SELECTED_KEY: ${{ (inputs.key_slot == 'ASH_T' && secrets.ASH_T) || (inputs.key_slot == 'ASH_M' && secrets.ASH_M) || '' }}
         run: python3 -m hbt_ash quota
       - name: Read private archive state
         if: inputs.mode == 'harvest'
@@ -75,7 +82,7 @@ jobs:
         if: inputs.mode == 'harvest'
         id: collect
         env:
-          ASH_K: ${{ secrets.ASH_K }}
+          HBT_ASH_SELECTED_KEY: ${{ (inputs.key_slot == 'ASH_T' && secrets.ASH_T) || (inputs.key_slot == 'ASH_M' && secrets.ASH_M) || '' }}
         run: |
           code=0
           python3 -m hbt_ash collect || code=$?

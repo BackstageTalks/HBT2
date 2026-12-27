@@ -1,5 +1,8 @@
 """Synthetic, fully offline checks for bounded handball research."""
 import copy
+from contextlib import redirect_stdout
+import io
+import os
 from datetime import datetime, timedelta, timezone
 import gzip
 import json
@@ -21,7 +24,7 @@ def env(**kwargs):
              "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
              "GITHUB_RUN_ID": "123", "HBT_ASH_MODE": "harvest",
              "HBT_ASH_FROM": DAY, "HBT_ASH_TO": "2030-03-09",
-             "HBT_ASH_FREE_CONFIRMED": "true"}
+             "HBT_ASH_FREE_CONFIRMED": "true", "HBT_ASH_KEY_SLOT": "ASH_T"}
     value.update(kwargs)
     return value
 
@@ -66,6 +69,83 @@ class SpecTest(unittest.TestCase):
         self.assertEqual(spec.days, ())
         with self.assertRaises(ash.Hold):
             ash.spec_from_env(env(HBT_ASH_MODE="proof"), NOW)
+
+    def test_explicit_key_slots_and_no_fallback(self):
+        for slot in ("ASH_T", "ASH_M"):
+            selected = "synthetic-selected-" + slot[-1]
+            values = env(HBT_ASH_KEY_SLOT=slot, HBT_ASH_SELECTED_KEY=selected,
+                         ASH_K="synthetic-old", ASH_T="synthetic-unused-t",
+                         ASH_M="synthetic-unused-m")
+            self.assertEqual(ash.selected_key(values), selected)
+            self.assertEqual(ash.spec_from_env(values, NOW).days, (DAY, "2030-03-09"))
+            # Neither the old nor the other named key may substitute.
+            for missing in (None, "", " ", " padded "):
+                values["HBT_ASH_SELECTED_KEY"] = missing
+                with self.assertRaisesRegex(ash.Hold, "^missing-selected-key$"):
+                    ash.selected_key(values)
+        for slot in ("select", "", "ASH_K", "ASH_T,ASH_M", "OTHER"):
+            values = env(HBT_ASH_KEY_SLOT=slot, HBT_ASH_SELECTED_KEY="synthetic-value")
+            with self.assertRaisesRegex(ash.Hold, "^select-one-key$"):
+                ash.selected_key(values)
+            with self.assertRaisesRegex(ash.Hold, "^select-one-key$"):
+                ash.spec_from_env(values, NOW)
+
+    def test_claim_identity_is_independent_of_selected_key(self):
+        first = ash.spec_from_env(env(HBT_ASH_KEY_SLOT="ASH_T"), NOW)
+        second = ash.spec_from_env(env(HBT_ASH_KEY_SLOT="ASH_M"), NOW)
+        self.assertEqual(first, second)
+        self.assertEqual(ash.claim_body(first, DAY), ash.claim_body(second, DAY))
+        self.assertEqual(first.path(DAY, "claim.json"), second.path(DAY, "claim.json"))
+
+    def test_workflow_only_exposes_selected_value_to_provider_steps(self):
+        workflow = (Path(__file__).parent / ".github/workflows/ash-research.yml").read_text()
+        self.assertIn("options: ['select', 'ASH_T', 'ASH_M']", workflow)
+        self.assertIn("HBT_ASH_KEY_SLOT: ${{ inputs.key_slot }}", workflow)
+        expression = "HBT_ASH_SELECTED_KEY: ${{ (inputs.key_slot == 'ASH_T' && secrets.ASH_T) || (inputs.key_slot == 'ASH_M' && secrets.ASH_M) || '' }}"
+        self.assertEqual(workflow.count(expression), 2)
+        self.assertEqual(workflow.count("secrets.ASH_T"), 2)
+        self.assertEqual(workflow.count("secrets.ASH_M"), 2)
+        self.assertNotIn("secrets.ASH_K", workflow)
+        self.assertNotIn("ASH_T: ${{", workflow)
+        self.assertNotIn("ASH_M: ${{", workflow)
+
+    def test_main_proof_and_harvest_use_only_selected_value(self):
+        for slot in ("ASH_T", "ASH_M"):
+            selected = "synthetic-secret-" + slot[-1]
+            for command in ("quota", "collect"):
+                values = env(HBT_ASH_KEY_SLOT=slot,HBT_ASH_SELECTED_KEY=selected,
+                             ASH_K="synthetic-old", ASH_T="synthetic-t", ASH_M="synthetic-m")
+                if command == "quota":
+                    values.update(HBT_ASH_MODE="proof",HBT_ASH_FROM="",HBT_ASH_TO="")
+                out = io.StringIO()
+                def transport(key):
+                    self.assertEqual(key, selected)
+                    self.assertNotIn("HBT_ASH_SELECTED_KEY", os.environ)
+                    return object()
+                with patch.dict("os.environ",values,clear=True),patch("sys.argv",["hbt_ash",command]), \
+                     patch.object(ash,"now_utc",return_value=NOW),patch.object(ash,"Transport",side_effect=transport) as mock_transport, \
+                     patch.object(ash,"account",return_value=ash.Proof(100,10,50)) as mock_account, \
+                     patch.object(ash,"collect",return_value=(0,2,2,2,2)) as mock_collect,redirect_stdout(out):
+                    self.assertEqual(ash.main(),0)
+                mock_transport.assert_called_once_with(selected)
+                self.assertEqual(mock_account.call_count, int(command=="quota"))
+                self.assertEqual(mock_collect.call_count, int(command=="collect"))
+                for private in (selected,"synthetic-old","synthetic-t","synthetic-m",slot):
+                    self.assertNotIn(private,out.getvalue())
+
+    def test_main_absent_selected_stops_before_transport(self):
+        for slot in ("ASH_T", "ASH_M"):
+            values = env(HBT_ASH_KEY_SLOT=slot, ASH_K="synthetic-old",
+                         ASH_T="synthetic-t", ASH_M="synthetic-m", HBT_ASH_MODE="proof",
+                         HBT_ASH_FROM="",HBT_ASH_TO="")
+            out = io.StringIO()
+            with patch.dict("os.environ",values,clear=True),patch("sys.argv",["hbt_ash","quota"]), \
+                 patch.object(ash,"now_utc",return_value=NOW),patch.object(ash,"Transport") as transport, \
+                 patch.object(ash,"account") as request,redirect_stdout(out):
+                self.assertEqual(ash.main(),1)
+            transport.assert_not_called();request.assert_not_called()
+            self.assertIn("reason=missing-selected-key",out.getvalue())
+            self.assertNotIn(slot,out.getvalue())
 
     def test_bad_runtime(self):
         for bad in [{"GITHUB_REPOSITORY": "BackstageTalks/HBT"},
@@ -290,6 +370,19 @@ class LocalRepoTest(unittest.TestCase):
             self.assertEqual(set(commit.call_args.args[3]), {self.spec.path(d,"claim.json") for d in self.spec.days})
         with self.assertRaises(ash.Hold):
             state.reserve(self.root, "unused", "unused", self.spec)
+
+    def test_different_key_slot_cannot_repeat_reserved_scope_and_date(self):
+        self.claims()
+        prior = (self.root / self.spec.path(DAY, "claim.json")).read_bytes()
+        new = ash.spec_from_env(env(HBT_ASH_KEY_SLOT="ASH_M",GITHUB_RUN_ID="124"), NOW)
+        self.assertEqual(self.spec.path(DAY,"claim.json"),new.path(DAY,"claim.json"))
+        with patch.object(state,"commit_new") as commit:
+            with self.assertRaisesRegex(ash.Hold,"^already-reserved$"):
+                state.reserve(self.root,"unused","unused",new)
+            commit.assert_not_called()
+        with self.assertRaisesRegex(ash.Hold,"^missing-current-reservation$"):
+            ash.collect(self.root,new,lambda *args:self.fail("provider call"),clock=lambda:NOW)
+        self.assertEqual((self.root / self.spec.path(DAY,"claim.json")).read_bytes(),prior)
 
     def test_commit_refuses_unrelated_or_modified_files(self):
         (self.root / "sentinel.txt").write_text("changed")
