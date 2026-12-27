@@ -14,6 +14,17 @@ on:
         options: ['1', '2', '3']
         required: true
         default: '1'
+      retest_book:
+        description: Explicit one-page retry of the previous failed HBT first page (none = normal)
+        type: choice
+        options: ['none', 'tipsport', 'doxxbet-sk', 'winamax']
+        required: true
+        default: 'none'
+      retest_key_replaced:
+        description: HBT PULSE_PRO alone was replaced or revoked and reissued; checked included plan
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -41,4 +52,6 @@ jobs:
           SPORT_SPLIT_ENABLED: ${{ vars.SPORT_SPLIT_ENABLED }}
           PRO_CONFIRMED: ${{ inputs.pro_confirmed }}
           PAGES_PER_BOOK: ${{ inputs.pages_per_book }}
+          RETEST_BOOK: ${{ inputs.retest_book }}
+          RETEST_KEY_REPLACED: ${{ inputs.retest_key_replaced }}
         run: python3 -m hbt_pulse_research
