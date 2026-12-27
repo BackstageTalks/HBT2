@@ -1,0 +1,51 @@
+name: Handball Sportradar internal trial research
+# Separate one-shot pilot; no scheduled, push or pull-request trigger.
+on:
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: Explicit past UTC date (within the previous 30 days)
+        type: string
+        required: true
+      trial_confirmed:
+        description: SRAD assigned to an active Handball trial with no metered/paid use
+        type: boolean
+        default: false
+      headroom_confirmed:
+        description: Handball usage dashboard checked today, at least one included call left and no competing account traffic
+        type: boolean
+        default: false
+      internal_only:
+        description: Confirm this is noncommercial internal technical evaluation only, not prediction, publication or HDB import
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: hbt-state
+  cancel-in-progress: false
+jobs:
+  research:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_SRAD_RESEARCH == 'on' && inputs.trial_confirmed == true && inputs.headroom_confirmed == true && inputs.internal_only == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline synthetic checks
+        run: |
+          python3 -m unittest -q >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: One-shot private technical evaluation
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+          SRAD: ${{ secrets.SRAD }}
+          SPORT_SPLIT_ENABLED: ${{ vars.SPORT_SPLIT_ENABLED }}
+          HBT_SRAD_RESEARCH: ${{ vars.HBT_SRAD_RESEARCH }}
+          HBT_SRAD_DATE: ${{ inputs.target_date }}
+          HBT_SRAD_TRIAL_CONFIRMED: ${{ inputs.trial_confirmed }}
+          HBT_SRAD_HEADROOM_CONFIRMED: ${{ inputs.headroom_confirmed }}
+          HBT_SRAD_INTERNAL_ONLY: ${{ inputs.internal_only }}
+        run: python3 -m hbt_srad
