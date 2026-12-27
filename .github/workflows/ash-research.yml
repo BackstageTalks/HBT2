@@ -1,0 +1,95 @@
+name: Handball API.SH research
+# Disabled by default; no schedules, publication, artifacts or model changes.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [proof, harvest]
+        default: proof
+      from_date:
+        description: First UTC past day (harvest only)
+        type: string
+        default: ''
+      to_date:
+        description: Last UTC past day, at most three consecutive dates
+        type: string
+        default: ''
+      category_id:
+        description: Optional public category id (leave both scope ids empty for top20 handball)
+        type: string
+        default: ''
+      tournament_id:
+        description: Optional public tournament id (not with category)
+        type: string
+        default: ''
+      free_only_confirmed:
+        description: Owner checked free bucket, no paid plan/top-up, auto top-up OFF, team caps set and other account traffic clear
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: hbt-state
+  cancel-in-progress: false
+jobs:
+  research:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_ASH_RESEARCH == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HBT_ASH_MODE: ${{ inputs.mode }}
+      HBT_ASH_FROM: ${{ inputs.from_date }}
+      HBT_ASH_TO: ${{ inputs.to_date }}
+      HBT_ASH_CATEGORY: ${{ inputs.category_id }}
+      HBT_ASH_TOURNAMENT: ${{ inputs.tournament_id }}
+      HBT_ASH_FREE_CONFIRMED: ${{ inputs.free_only_confirmed }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline tests
+        run: |
+          python3 -m unittest -q >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Validate requested scope
+        run: python3 -m hbt_ash plan
+      - name: Free account proof
+        env:
+          ASH_K: ${{ secrets.ASH_K }}
+        run: python3 -m hbt_ash quota
+      - name: Read private archive state
+        if: inputs.mode == 'harvest'
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m hbt_ash_state pull
+      - name: Reserve exact private research dates
+        if: inputs.mode == 'harvest'
+        id: reserve
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m hbt_ash_state reserve
+      - name: Collect at most three historical dates
+        if: inputs.mode == 'harvest'
+        id: collect
+        env:
+          ASH_K: ${{ secrets.ASH_K }}
+        run: |
+          code=0
+          python3 -m hbt_ash collect || code=$?
+          case "$code" in
+            0|2) echo validated=true >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+          if [ "$code" = 2 ]; then echo problem=true >> "$GITHUB_OUTPUT"; fi
+      - name: Append exact private response files only
+        if: steps.reserve.outcome == 'success' && steps.collect.outputs.validated == 'true'
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m hbt_ash_state save
+      - name: Report held partial result
+        if: steps.collect.outputs.problem == 'true'
+        run: echo status=hold && exit 1
