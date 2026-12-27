@@ -39,6 +39,41 @@ class BudgetTests(unittest.TestCase):
             self.assertFalse(b.room(113,9,39))
             self.assertFalse(b.room(160,1,0))
 
+    def test_retest_receipt_counts_and_never_resets_ordinary_usage(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=receipt(d);original=base.read_bytes()
+            data=json.loads(original);data["workflow_run_id"]="124"
+            retry=base.with_name("tipsport-1-retest.json");retry.write_text(json.dumps(data))
+            self.assertEqual(b.research_reserved(d,DAY),2)
+            self.assertEqual(base.read_bytes(),original)
+            self.assertTrue(b.room(119,2,39));self.assertFalse(b.room(120,2,39))
+            out,saved,count=self.run_ordinary(d,120)
+            self.assertEqual((out[1]["calls"],saved,count),(120,[],0))
+            out,saved,count=self.run_ordinary(d,119)
+            self.assertEqual(count,3)
+            self.assertEqual([x["calls"] for x in saved],[158,122])
+            self.assertEqual(b.research_reserved(d,DAY),2)
+            self.assertEqual(saved[0]["calls"]+2,160)
+
+    def test_malformed_retest_or_without_original_fails_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=receipt(d)
+            retry=base.with_name("tipsport-1-retest.json")
+            data=json.loads(base.read_text())
+            retry.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):b.research_reserved(d,DAY)  # same run is not new dispatch
+            data["workflow_run_id"]="124";retry.write_text(json.dumps(data))
+            self.assertEqual(b.research_reserved(d,DAY),2)
+            receipt(d,"winamax",1)
+            with self.assertRaises(ValueError):b.research_reserved(d,DAY)  # additional session incompatible
+        with tempfile.TemporaryDirectory() as d:
+            base=receipt(d);base.rename(base.with_name("tipsport-1-retest.json"))
+            with self.assertRaises(ValueError):b.research_reserved(d,DAY)
+        with tempfile.TemporaryDirectory() as d:
+            base=receipt(d,page=2);data=json.loads(base.read_text());data["workflow_run_id"]="124"
+            base.with_name("tipsport-2-retest.json").write_text(json.dumps(data))
+            with self.assertRaises(ValueError):b.research_reserved(d,DAY)
+
     def test_unknown_count_and_corrupt_receipt_fail_closed(self):
         for x in (-1,10,True,None):self.assertFalse(b.room(0,x,39))
         for wrong in ({"day":"2099-08-16"},{"scope":"tennis"},{"bookmaker":"winamax"},{"page":True},{"reserved_utc":"2099-08-14T12:00Z"},{"workflow_run_id":"../bad"}):

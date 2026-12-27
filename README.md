@@ -81,13 +81,26 @@ A successful rate header identifies a per-second pacing window, not a monthly
 quota or plan proof; the owner confirms the active included HBT account before
 running. Missing/inconsistent headers, HTTP errors including 429, unknown page
 shape, repeated IDs, state conflicts or a failed private receipt push stop the
-collector. A day with any prior research receipt is not replayed. Each physical
-attempt has an immutable private receipt before the network request, and each
-successful verified page stores a compact private gzip record under
-`research/pulse-handball/`. No provider names or payloads are printed to the
-public workflow logs and no CI artifacts are uploaded. Only status, counts and
-time are reported. Receipt and page pushes are checked against the exact
-private branch head, with no force push.
+collector. A normal research session is never replayed on the same Bratislava
+day. One exception is a separately approved credential retest: after replacing
+or revoking/reissuing only the HBT `PULSE_PRO` key, confirm its included plan,
+select the same failed first-page bookmaker in `retest_book`, set
+`retest_key_replaced=true`, and keep `pages_per_book=1`. Exactly one prior
+first-page claim and no persisted page anywhere for that day are required.
+The new workflow run appends a distinct `<book>-1-retest.json` receipt; the
+original receipt is immutable and both count toward the same cap/reserve.
+A prior saved page (even an empty valid page), a different book, an insufficient
+ordinary-run reserve, or a previous retest prevents any request. A failed
+retest also consumes its receipt; no third attempt and no fallback key.
+Each physical attempt has an immutable private receipt before the network
+request, and each successful verified page stores a compact private gzip
+record under `research/pulse-handball/`. Public workflow logs report only
+status, controlled failure category, numeric HTTP status if known, counts and
+time; never raw response, credentials, or provider names. The category
+distinguishes missing key, HTTP, transport, header, response shape, state
+preflight, receipt reservation and receipt-save failure. No CI artifacts are
+uploaded. Receipt and page pushes are checked against the exact private branch
+head, with no force push.
 
 The result archive is typically only the previous 30 days, and differs by
 bookmaker. Provider result status, score, kickoff and two-half arithmetic are

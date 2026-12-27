@@ -1,4 +1,5 @@
 """Synthetic offline tests; no live identities, API keys or provider traffic."""
+from contextlib import redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from email.message import Message
@@ -179,12 +180,16 @@ class ResearchTests(unittest.TestCase):
     def test_proof_gate_exact(self):
         env={"GITHUB_REPOSITORY":p.CODE_REPO,"DATA_REPO":p.REPO,"GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch",
              "HBT_PULSE_RESEARCH":"on","SPORT_SPLIT_ENABLED":"on","PRO_CONFIRMED":"true","PAGES_PER_BOOK":"1","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1"}
-        self.assertEqual(p.config(env),(1,"123","1"))
+        self.assertEqual(p.config(env),(1,"123","1",None))
         for key,bad in (("GITHUB_REPOSITORY","Other/HBT2"),("DATA_REPO","BackstageTalks/TTBT"),("GITHUB_REF","refs/heads/dev"),
                         ("GITHUB_EVENT_NAME","pull_request"),("HBT_PULSE_RESEARCH","off"),("SPORT_SPLIT_ENABLED","off"),
                         ("PRO_CONFIRMED","false"),("PAGES_PER_BOOK","4"),("GITHUB_RUN_ID","../bad")):
             altered=dict(env);altered[key]=bad
             with self.assertRaises(p.Stop):p.config(altered)
+        retry=dict(env,RETEST_BOOK="tipsport",RETEST_KEY_REPLACED="true")
+        self.assertEqual(p.config(retry),(1,"123","1","tipsport"))
+        for change in ({"RETEST_KEY_REPLACED":"false"},{"RETEST_BOOK":"other"},{"PAGES_PER_BOOK":"2"},{"PRO_CONFIRMED":"false"}):
+            with self.assertRaises(p.Stop):p.config(dict(retry,**change))
 
     def test_three_books_one_page_and_receipt_before_call(self):
         a=MemoryArchive();o=FakeOpener(a);s=execute(a,o)
@@ -212,6 +217,35 @@ class ResearchTests(unittest.TestCase):
         a=MemoryArchive();o=FakeOpener(a,[lambda _:FakeResponse("https://example.invalid/",body())])
         with self.assertRaises(p.Stop):execute(a,o)
         self.assertEqual(len(o.calls),1)
+
+    def test_safe_failure_categories(self):
+        for code in (401,403,429):
+            a=MemoryArchive();stats=p.Stats();o=FakeOpener(a,[HTTPError(p.url("tipsport",1),code,"never-print-raw",{},None)])
+            with self.assertRaises(HTTPError):execute(a,o,stats=stats)
+            self.assertEqual((stats.reason,stats.http_status,stats.attempts,stats.pages),("http",code,1,0))
+        for value,reason in (
+            (lambda u:FakeResponse(u,body(),headers(reset=None)),"header"),
+            (lambda u:FakeResponse("https://example.invalid/",body()),"redirect"),
+            ({"bad":True},"shape")):
+            a=MemoryArchive();stats=p.Stats();o=FakeOpener(a,[value])
+            with self.assertRaises(p.Stop):execute(a,o,stats=stats)
+            self.assertEqual((stats.reason,stats.http_status,stats.attempts,stats.pages),(reason,200,1,0))
+        for failed,reason in (({"fail_reserve":True},"receipt-reserve"),({"fail_save":True},"receipt-save")):
+            a=MemoryArchive(**failed);stats=p.Stats();o=FakeOpener(a)
+            with self.assertRaises(p.Stop):execute(a,o,stats=stats)
+            self.assertEqual(stats.reason,reason)
+            self.assertEqual(stats.http_status,200 if reason=="receipt-save" else None)
+
+    def test_missing_and_arbitrary_exception_never_log_secret(self):
+        env={"GITHUB_REPOSITORY":p.CODE_REPO,"DATA_REPO":p.REPO,"GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch",
+             "HBT_PULSE_RESEARCH":"on","SPORT_SPLIT_ENABLED":"on","PRO_CONFIRMED":"true","PAGES_PER_BOOK":"1","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1"}
+        for extra,reason in (({},"missing-key"),({"PULSE_PRO":"fake-secret-sentinel"},"archive-init")):
+            out=io.StringIO()
+            with patch.dict("os.environ",dict(env,**extra),clear=True),patch.object(p,"PrivateArchive",side_effect=ValueError("private-error-sentinel")),redirect_stdout(out):
+                self.assertEqual(p.main(),1)
+            self.assertIn("reason="+reason,out.getvalue())
+            self.assertNotIn("fake-secret-sentinel",out.getvalue())
+            self.assertNotIn("private-error-sentinel",out.getvalue())
 
     def test_gzip_and_hash(self):
         a=MemoryArchive();b=body();raw=p.json_bytes(b);o=FakeOpener(a,[lambda u:FakeResponse(u,b,headers(encoding="gzip"),raw=gzip.compress(raw))])
@@ -247,16 +281,16 @@ class ResearchTests(unittest.TestCase):
 
 class LocalGitArchiveTests(unittest.TestCase):
     """Use local git remote only; exercise persistence and compare-and-swap."""
-    def make(self, tmp):
+    def make(self, tmp, day=DAY):
         root=Path(tmp); remote=root/"remote.git"; work=root/"state"
         def git(path,*args,authenticated=False):
             return subprocess.run(["git","-C",str(path),*args],check=True,capture_output=True).stdout
         git(root,"init","--bare","-q",str(remote));git(root,"init","-q","-b",p.BRANCH,str(work))
         git(work,"remote","add","origin",str(remote));git(work,"config","user.name","Synthetic Test");git(work,"config","user.email","synthetic@example.invalid")
-        (work/"usage.json").write_text('{"day":"2099-08-15","calls":0}\n')
+        (work/"usage.json").write_text('{"day":"'+day+'","calls":0}\n')
         (work/"ledger.json").write_text('[]\n')
         git(work,"add","usage.json","ledger.json");git(work,"commit","-qm","synthetic base");git(work,"push","-q","origin",p.BRANCH)
-        a=p.PrivateArchive.__new__(p.PrivateArchive);a.path=work;a.remote=str(remote);a.ordinary_usage={"day":DAY,"calls":0}
+        a=p.PrivateArchive.__new__(p.PrivateArchive);a.path=work;a.remote=str(remote);a.ordinary_usage={"day":day,"calls":0}
         return a,git,remote
 
     def test_private_receipt_and_page_nonoverwrite(self):
@@ -294,6 +328,88 @@ class LocalGitArchiveTests(unittest.TestCase):
                 with self.assertRaises(p.Stop):a.preflight(day,3)
                 a.ordinary_usage={"day":"2999-01-01","calls":0}
                 with self.assertRaises(p.Stop):a.preflight(day,1)
+
+    def test_one_retest_same_book_after_failed_first_page_and_original_immutable(self):
+        from hbt_pulse_budget import research_reserved, room
+        now=datetime.now(timezone.utc);day=p.day_of(now)
+        with tempfile.TemporaryDirectory() as d:
+            a,git,remote=self.make(d,day);calls=[]
+            original_path=f"research/pulse-handball/receipts/{day}/tipsport-1.json"
+            retry_path=f"research/pulse-handball/receipts/{day}/tipsport-1-retest.json"
+            class Opener:
+                def __init__(self,fail):self.fail=fail
+                def open(self,request,timeout):
+                    calls.append(request.full_url)
+                    self_outer.assertEqual(request.full_url,p.url("tipsport",1))
+                    self_outer.assertEqual(a.head(),a.remote_sha())
+                    self_outer.assertEqual(research_reserved(a.path,day),1 if self.fail else 2)
+                    if self.fail:raise HTTPError(request.full_url,401,"fake",{},None)
+                    row=event();row["startTime"]=p.iso(now-timedelta(days=1));row["updatedAt"]=p.iso(now-timedelta(hours=22))
+                    return FakeResponse(request.full_url,body(rows=[row]))
+            self_outer=self
+            with patch.object(p.sport_state,"git",git):
+                with self.assertRaises(HTTPError):
+                    p.run(a,"fake-original",1,"12","1",opener=Opener(True),clock=lambda:now,pause=lambda _:None)
+                original=git(a.path,"show","HEAD:"+original_path);ledger=git(a.path,"show","HEAD:ledger.json");usage=git(a.path,"show","HEAD:usage.json")
+                self.assertFalse((a.path/p.ROOT/"days"/day).exists())
+                for wrong,run in (("doxxbet-sk","13"),("tipsport","12")):
+                    with self.assertRaises(p.Stop):
+                        p.run(a,"fake-replacement",1,run,"1",opener=Opener(False),clock=lambda:now,pause=lambda _:None,retest_book=wrong)
+                a.ordinary_usage={"day":day,"calls":120}
+                with self.assertRaises(p.Stop):
+                    p.run(a,"fake-replacement",1,"13","1",opener=Opener(False),clock=lambda:now,pause=lambda _:None,retest_book="tipsport")
+                self.assertEqual(len(calls),1)
+                a.ordinary_usage={"day":day,"calls":119}
+                stats=p.run(a,"fake-replacement",1,"13","1",opener=Opener(False),clock=lambda:now,pause=lambda _:None,retest_book="tipsport")
+                self.assertEqual((stats.attempts,stats.pages,stats.finals,stats.halves),(1,1,1,1))
+                self.assertEqual(research_reserved(a.path,day),2)
+                self.assertTrue(room(119,2,39));self.assertFalse(room(120,2,39))
+                self.assertEqual(git(a.path,"show","HEAD:"+original_path),original)
+                self.assertEqual(json.loads(git(a.path,"show","HEAD:"+retry_path))["workflow_run_id"],"13")
+                self.assertEqual(git(a.path,"show","HEAD:ledger.json"),ledger)
+                self.assertEqual(git(a.path,"show","HEAD:usage.json"),usage)
+                page=json.loads(gzip.decompress(git(a.path,"show",f"HEAD:research/pulse-handball/days/{day}/tipsport/page-1.json.gz")))
+                self.assertIs(page["credential_retest"],True)
+                with self.assertRaises(p.Stop):
+                    p.run(a,"fake-replacement",1,"14","1",opener=Opener(False),clock=lambda:now,pause=lambda _:None,retest_book="tipsport")
+                self.assertEqual(calls,[p.url("tipsport",1)]*2)
+
+    def test_failed_retest_still_blocks_second_attempt_and_normal_session(self):
+        from hbt_pulse_budget import research_reserved
+        now=datetime.now(timezone.utc);day=p.day_of(now)
+        with tempfile.TemporaryDirectory() as d:
+            a,git,remote=self.make(d,day);calls=[]
+            class Opener:
+                def open(self,request,timeout):
+                    calls.append(request.full_url);raise HTTPError(request.full_url,403,"fake",{},None)
+            with patch.object(p.sport_state,"git",git):
+                with self.assertRaises(p.Stop):
+                    p.run(a,"fake-replacement",1,"12","1",opener=Opener(),clock=lambda:now,retest_book="tipsport")
+                with self.assertRaises(HTTPError):
+                    p.run(a,"fake-original",1,"12","1",opener=Opener(),clock=lambda:now)
+                with self.assertRaises(HTTPError):
+                    p.run(a,"fake-replacement",1,"13","1",opener=Opener(),clock=lambda:now,retest_book="tipsport")
+                self.assertEqual(research_reserved(a.path,day),2)
+                for book in ("tipsport",None):
+                    with self.assertRaises(p.Stop):
+                        p.run(a,"fake-replacement",1,"14","1",opener=Opener(),clock=lambda:now,retest_book=book)
+                self.assertEqual(len(calls),2)
+
+    def test_already_persisted_empty_page_not_replayed(self):
+        now=datetime.now(timezone.utc);day=p.day_of(now)
+        with tempfile.TemporaryDirectory() as d:
+            a,git,remote=self.make(d,day);calls=[]
+            class Opener:
+                def open(self,request,timeout):
+                    calls.append(request.full_url)
+                    if len(calls)>1:raise HTTPError(request.full_url,401,"fake",{},None)
+                    return FakeResponse(request.full_url,body(total=0))
+            with patch.object(p.sport_state,"git",git):
+                with self.assertRaises(HTTPError):
+                    p.run(a,"fake-original",1,"12","1",opener=Opener(),clock=lambda:now,pause=lambda _:None)
+                with self.assertRaises(p.Stop):
+                    p.run(a,"fake-replacement",1,"13","1",opener=Opener(),clock=lambda:now,retest_book="tipsport")
+                self.assertEqual(len(calls),2)
 
     def test_remote_changed_blocks_followup_before_write(self):
         with tempfile.TemporaryDirectory() as d:

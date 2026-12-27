@@ -2,7 +2,8 @@
 
 No production ledger, odds, model, feeds or publication are involved. A bookmaker
 result is research evidence, not an official result or a canonical match join.
-One immutable private receipt is pushed before every physical request. No retry.
+One immutable private receipt is pushed before every physical request. No automatic retry.
+One separately confirmed same-day credential retest may append a second receipt.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -18,12 +19,13 @@ import sys
 import tempfile
 import time
 import unicodedata
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import build_opener, Request
 from zoneinfo import ZoneInfo
 
 import sport_state
-from hbt_pulse_budget import DAILY_CAP, MAX_RESEARCH_DAILY, MAX_RESEARCH_PAGES, ROOT, RESEARCH_BOOKS, research_reserved, room
+from hbt_pulse_budget import DAILY_CAP, MAX_RESEARCH_DAILY, MAX_RESEARCH_PAGES, ROOT, RESEARCH_BOOKS, research_receipts, research_reserved, room
 from hbt_pulse import RUN as ORDINARY_RUN
 
 REPO = "BackstageTalks/hbt"
@@ -124,18 +126,41 @@ def url(book, page):
     return f"{HOST}/{book}/results?" + urlencode(query)
 
 
-def fetch(book, page, key, opener=None):
+def fetch(book, page, key, opener=None, stats=None):
+    if stats is not None:
+        stats.reason = "missing-key"
     require(bool(key))
     target = url(book, page)
     request = Request(target, headers={"X-Secret": key, "Accept": "application/json",
                                        "Accept-Encoding": "gzip", "User-Agent": "BlinQ-HBT-result-research/1.0"}, method="GET")
     # No redirect, fallback key, automatic retry or error body logging.
-    with (opener or build_opener(sport_state.NoRedirect())).open(request, timeout=40) as answer:
-        require(answer.status == 200 and answer.geturl() == target)
-        rate = rate_headers(answer.headers)
-        encoding = (answer.headers.get("Content-Encoding") or "identity").strip().lower()
-        require(encoding in ("gzip", "identity"))
-        raw = answer.read(MAX_BYTES + 1)
+    if stats is not None:
+        stats.reason = "transport"
+        stats.http_status = None
+    try:
+        with (opener or build_opener(sport_state.NoRedirect())).open(request, timeout=40) as answer:
+            if stats is not None:
+                stats.set_http(answer.status)
+                stats.reason = "http"
+            require(answer.status == 200)
+            if stats is not None:
+                stats.reason = "redirect"
+            require(answer.geturl() == target)
+            if stats is not None:
+                stats.reason = "header"
+            rate = rate_headers(answer.headers)
+            encoding = (answer.headers.get("Content-Encoding") or "identity").strip().lower()
+            require(encoding in ("gzip", "identity"))
+            if stats is not None:
+                stats.reason = "transport"
+            raw = answer.read(MAX_BYTES + 1)
+            if stats is not None:
+                stats.reason = "shape"
+    except HTTPError as error:
+        if stats is not None:
+            stats.set_http(error.code)
+            stats.reason = "http"
+        raise
     require(len(raw) <= MAX_BYTES)
     if encoding == "gzip":
         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
@@ -248,6 +273,11 @@ class Stats:
     finals: int = 0
     halves: int = 0
     held: int = 0
+    reason: str = "config"
+    http_status: int | None = None
+
+    def set_http(self, code):
+        self.http_status = code if type(code) is int and 100 <= code <= 599 else None
 
 
 class PrivateArchive:
@@ -324,7 +354,7 @@ class PrivateArchive:
         require(day_of(datetime.now(timezone.utc)) == day)
         self.verify_clean()
         root = self.safe_path(ROOT / "receipts" / day)
-        # One research session per Bratislava day. Failed attempts stay reserved.
+        # One normal research session per Bratislava day. Failed attempts stay reserved.
         require(research_reserved(self.path, day) == 0 and not root.exists() and not self.safe_path(ROOT / "days" / day).exists())
         require(self.ordinary_usage["day"] <= day)
         require(pages * len(BOOKS) <= MAX_DAILY)
@@ -336,28 +366,67 @@ class PrivateArchive:
     def reserve(self, day, book, page, run, attempt, now):
         require(book in BOOKS and type(page) is int and 1 <= page <= MAX_PAGES and day_of(now) == day)
         require(isinstance(run, str) and run.isdigit() and isinstance(attempt, str) and attempt.isdigit())
-        count = research_reserved(self.path, day)
+        claims = research_receipts(self.path, day)
+        require(not any(name.endswith("-retest.json") for name in claims))
+        count = len(claims)
         used = self.ordinary_usage["calls"] if self.ordinary_usage["day"] == day else 0
         require(self.ordinary_usage["day"] <= day and count < MAX_DAILY and day_of(now) == day and room(used, count, 1 + ORDINARY_RUN))
         rel = ROOT / "receipts" / day / f"{book}-{page}.json"
         self.append(rel, json_bytes({"day": day, "bookmaker": book, "page": page, "scope": "handball",
                                      "workflow_run_id": run, "workflow_attempt": attempt, "reserved_utc": iso(now)}))
 
-    def save(self, day, book, page, data):
+    def preflight_retest(self, day, book, run):
+        """One new manual first-page attempt after a failed reserved session."""
+        require(book in BOOKS and day_of(datetime.now(timezone.utc)) == day)
+        self.verify_clean()
+        receipts = research_receipts(self.path, day)
+        # Exactly one original first-page claim and no page (including an empty
+        # valid result) anywhere in today's archive. No normal or second retest.
+        original = f"{book}-1.json"
+        require(set(receipts) == {original})
+        require(not self.safe_path(ROOT / "days" / day).exists())
+        require(receipts[original]["workflow_run_id"] != run)
+        require(self.ordinary_usage["day"] <= day)
+        used = self.ordinary_usage["calls"] if self.ordinary_usage["day"] == day else 0
+        require(room(used, 1, 1 + ORDINARY_RUN))
+
+    def reserve_retest(self, day, book, run, attempt, now):
+        require(book in BOOKS and day_of(now) == day)
+        require(isinstance(run, str) and re.fullmatch(r"[0-9]{1,20}", run))
+        require(isinstance(attempt, str) and re.fullmatch(r"[0-9]{1,4}", attempt))
+        self.preflight_retest(day, book, run)
+        original = research_receipts(self.path, day)[f"{book}-1.json"]
+        require(moment(original["reserved_utc"]) <= now)
+        rel = ROOT / "receipts" / day / f"{book}-1-retest.json"
+        self.append(rel, json_bytes({"day": day, "bookmaker": book, "page": 1, "scope": "handball",
+                                     "workflow_run_id": run, "workflow_attempt": attempt, "reserved_utc": iso(now)}))
+        require(research_reserved(self.path, day) == 2)
+
+    def save(self, day, book, page, data, *, retest=False):
         require(book in BOOKS and type(page) is int and 1 <= page <= MAX_PAGES)
         require(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day))
-        require(self.safe_path(ROOT / "receipts" / day / f"{book}-{page}.json").is_file())
+        claims = research_receipts(self.path, day)
+        original = f"{book}-{page}.json"
+        retry = f"{book}-{page}-retest.json"
+        require(original in claims and (retry in claims) is retest)
         rel = ROOT / "days" / day / book / f"page-{page}.json.gz"
         self.append(rel, gzip.compress(json_bytes(data), mtime=0))
 
 
-def run(archive, key, pages, run_id, attempt, stats=None, *, opener=None, clock=None, pause=time.sleep):
-    require(type(pages) is int and 1 <= pages <= MAX_PAGES and bool(key))
+def run(archive, key, pages, run_id, attempt, stats=None, *, opener=None, clock=None, pause=time.sleep, retest_book=None):
     stats = stats if stats is not None else Stats()
+    stats.reason = "missing-key"
+    require(bool(key))
+    stats.reason = "preflight"
+    require(type(pages) is int and 1 <= pages <= MAX_PAGES)
+    require(retest_book is None or (retest_book in BOOKS and pages == 1))
     clock = clock or (lambda: datetime.now(timezone.utc))
     day = day_of(clock())
-    archive.preflight(day, pages)
-    active = set(BOOKS)
+    if retest_book is None:
+        archive.preflight(day, pages)
+    else:
+        archive.preflight_retest(day, retest_book, run_id)
+    active = set(BOOKS) if retest_book is None else {retest_book}
     seen = {book: set() for book in BOOKS}
     total = {book: None for book in BOOKS}
     # Round-robin to sample all verified endpoints on the first page before
@@ -369,22 +438,34 @@ def run(archive, key, pages, run_id, attempt, stats=None, *, opener=None, clock=
             if stats.attempts:
                 pause(PACE)
             now = clock()
+            stats.reason = "receipt-reserve"
+            stats.http_status = None
             require(day_of(now) == day and stats.attempts < MAX_DAILY)
-            archive.reserve(day, book, page, run_id, attempt, now)
+            if retest_book is None:
+                archive.reserve(day, book, page, run_id, attempt, now)
+            else:
+                archive.reserve_retest(day, book, run_id, attempt, now)
             require(day_of(clock()) == day)
             stats.attempts += 1
-            body, sha, size, rate = fetch(book, page, key, opener)
+            body, sha, size, rate = fetch(book, page, key, opener, stats)
             now = clock()
+            stats.reason = "shape"
             raw, total[book], more, ids = page_envelope(body, page, total[book])
             require(not seen[book].intersection(ids))  # shifting or repeated page: stop
             seen[book].update(ids)
             rows = [r for source in raw if (r := normalize(book, source, now)) is not None]
             halves = sum(r["halves"] is not None for r in rows)
-            archive.save(day, book, page, {"bookmaker": book, "sport": "handball", "page": page,
+            stats.reason = "receipt-save"
+            evidence = {"bookmaker": book, "sport": "handball", "page": page,
                          "captured_utc": iso(now), "url": url(book, page), "source_sha256": sha, "source_bytes": size,
                          "rate_window": rate, "total_reported": total[book], "has_more": more,
                          "source_count": len(raw), "valid_finals": len(rows), "coherent_two_halves": halves,
-                         "held_or_filtered_count": len(raw) - len(rows), "rows": rows})
+                         "held_or_filtered_count": len(raw) - len(rows), "rows": rows}
+            if retest_book is not None:
+                evidence["credential_retest"] = True
+                archive.save(day, book, page, evidence, retest=True)
+            else:
+                archive.save(day, book, page, evidence)
             stats.pages += 1
             stats.finals += len(rows)
             stats.halves += halves
@@ -393,6 +474,7 @@ def run(archive, key, pages, run_id, attempt, stats=None, *, opener=None, clock=
                 active.remove(book)
         if not active:
             break
+    stats.reason = "none"
     return stats
 
 
@@ -403,26 +485,33 @@ def config(env):
             env.get("PRO_CONFIRMED") == "true")
     pages = env.get("PAGES_PER_BOOK", "")
     require(pages in ("1", "2", "3"))
+    retest = env.get("RETEST_BOOK", "none")
+    replaced = env.get("RETEST_KEY_REPLACED", "false")
+    require((retest == "none" and replaced == "false") or
+            (retest in BOOKS and replaced == "true" and pages == "1"))
     rid, attempt = env.get("GITHUB_RUN_ID", ""), env.get("GITHUB_RUN_ATTEMPT", "")
     require(rid.isdigit() and 1 <= len(rid) <= 20 and attempt.isdigit() and 1 <= len(attempt) <= 4)
-    return int(pages), rid, attempt
+    return int(pages), rid, attempt, None if retest == "none" else retest
 
 
 def main():
     stats = Stats()
     try:
-        pages, rid, attempt = config(os.environ)
+        pages, rid, attempt, retest = config(os.environ)
         # The Pulse key remains only in this Python process. Neither private git
         # subprocesses nor their logs inherit or contain it.
         key = os.environ.pop("PULSE_PRO", "").strip()
+        stats.reason = "missing-key"
         require(bool(key))
+        stats.reason = "archive-init"
         with tempfile.TemporaryDirectory(prefix="hbt-pulse-private-") as temp:
             archive = PrivateArchive(Path(temp) / "state")
-            run(archive, key, pages, rid, attempt, stats)
+            run(archive, key, pages, rid, attempt, stats, retest_book=retest)
         status = "ok"
     except Exception:
         status = "stopped"
-    print(f"status={status} calls={stats.attempts} pages={stats.pages} finals={stats.finals} halves={stats.halves} held={stats.held} time={iso(datetime.now(timezone.utc))}")
+    # Only controlled stage labels and numeric HTTP status are public.
+    print(f"status={status} reason={stats.reason} http_status={stats.http_status or 'unknown'} calls={stats.attempts} pages={stats.pages} finals={stats.finals} halves={stats.halves} held={stats.held} time={iso(datetime.now(timezone.utc))}")
     return 0 if status == "ok" else 1
 
 
