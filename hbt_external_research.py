@@ -140,7 +140,8 @@ def config(env, now):
         # Broadage documents no quota-free account endpoint. Never guess.
         require(source == "apisports", "broadage-dashboard-proof-required")
         return Spec(source, mode, "", run)
-    require(env.get("DATA_REPO") == DATA_REPO and env.get("FREE_INCLUDED_CONFIRMED") == "true", "free-included-attestation-required")
+    # The owner must verify free inclusion and actual contractual rights to retain normalized private research evidence.
+    require(env.get("DATA_REPO") == DATA_REPO and env.get("FREE_INCLUDED_CONFIRMED") == "true", "free-private-evaluation-attestation-required")
     requested = day(target)
     require(date(2012, 1, 1) <= requested < now.date(), "past-date-only")
     if source == "apisports":
@@ -542,10 +543,8 @@ def run(spec,get,archive,stats,clock=lambda:datetime.now(UTC)):
             stats.remaining_kind="remote-after"
         stats.stage="normalize"
         accepted,held=normalize(spec,body)
-        stats.finalized=len(accepted)
-        stats.halves=sum(row["halves"] is not None for row in accepted)
-        stats.held=held
-        receipt.update(status="ok" if accepted else "no-usable",finals=stats.finalized,halves=stats.halves,held=held)
+        receipt.update(status="ok" if accepted else "no-usable",finals=len(accepted),
+                       halves=sum(row["halves"] is not None for row in accepted),held=held)
         # Only factual normalized rows, source digest/size and counts; do not
         # persist arbitrary response fields (or any status/account payload).
         packet={"schema":1,"source":spec.source,"target":spec.target,"source_sha256":hashlib.sha256(raw).hexdigest(),
@@ -567,6 +566,10 @@ def run(spec,get,archive,stats,clock=lambda:datetime.now(UTC)):
         receipt["remaining_kind"]=stats.remaining_kind
     stats.stage="receipt-save"
     archive.save(spec,record,receipt,payload)
+    # Counts describe durably saved evidence only, not a failed/partial write.
+    stats.finalized=receipt.get("finals",0)
+    stats.halves=receipt.get("halves",0)
+    stats.held=receipt.get("held",0)
     stats.stage="none" if receipt["status"]=="ok" else receipt.get("reason","no-usable")
     return receipt["status"]
 

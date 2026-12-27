@@ -290,6 +290,15 @@ class RunTest(unittest.TestCase):
         self.assertEqual(a.receipt["reason"],"quota-delta-unverified")
         self.assertIsNone(a.payload)
 
+    def test_save_failure_never_reports_archived_counts(self):
+        spec=h.config(env(),NOW);a=MemoryArchive(fail_save=True)
+        def get(route,stats):
+            if route=="status":return status(),h.json_bytes(status()),headers()
+            b=api_body(api_row());return b,h.json_bytes(b),headers(79)
+        stats=h.Stats()
+        with self.assertRaises(h.Hold):h.run(spec,get,a,stats,clock=lambda:NOW)
+        self.assertEqual((stats.calls,stats.finalized,stats.halves,stats.held),(1,0,0,0))
+
     def test_api_stale_quota_proof_stops_after_durable_claim(self):
         spec=h.config(env(),NOW);a=MemoryArchive();calls=[]
         def get(route,stats):
@@ -316,6 +325,35 @@ class RunTest(unittest.TestCase):
         a=MemoryArchive();calls.clear()
         self.assertEqual(h.run(spec,get,a,h.Stats(),clock=lambda:next(moments)),"hold")
         self.assertFalse(calls);self.assertFalse(a.receipt["attempted"])
+
+    def test_main_success_for_selected_provider_and_mode(self):
+        for values, expected in ((env(HBT_EXT_MODE="proof", HBT_EXT_DATE=""), ["status"]),
+                                 (env(), ["status","results"]),
+                                 (broad_env(), ["results"])):
+            calls=[];a=MemoryArchive();out=io.StringIO()
+            actual_config=h.config;actual_run=h.run
+            def get(route,stats):
+                calls.append(route)
+                self.assertNotIn("HBT_EXT_SELECTED_KEY",h.os.environ)
+                body=status() if route=="status" else ([broad_row()] if values["HBT_EXT_SOURCE"]=="broadage" else api_body(api_row()))
+                return body,h.json_bytes(body),headers(79 if route=="results" else 80)
+            def transport(spec,key):
+                self.assertEqual(key,"synthetic-selected-only")
+                self.assertEqual(spec.source,values["HBT_EXT_SOURCE"])
+                self.assertNotIn("HBT_EXT_SELECTED_KEY",h.os.environ)
+                return get
+            def archive(path):
+                self.assertNotIn("HBT_EXT_SELECTED_KEY",h.os.environ)
+                return a
+            def run(spec,get,archive,stats):
+                return actual_run(spec,get,archive,stats,clock=lambda:NOW)
+            with patch.dict("os.environ",dict(values,HBT_EXT_SELECTED_KEY="synthetic-selected-only"),clear=True),patch.object(h,"config",side_effect=lambda e,n:actual_config(e,NOW)),patch.object(h,"Transport",side_effect=transport),patch.object(h,"PrivateArchive",side_effect=archive) as private,patch.object(h,"run",side_effect=run),redirect_stdout(out):
+                self.assertEqual(h.main(),0)
+                self.assertEqual(private.call_count,int(values["HBT_EXT_MODE"]=="harvest"))
+            self.assertEqual(calls,expected)
+            self.assertNotIn("synthetic-selected-only",out.getvalue())
+            self.assertNotIn("synthetic-private-account",out.getvalue())
+            self.assertEqual(a.payload is not None,values["HBT_EXT_MODE"]=="harvest")
 
     def test_main_missing_or_arbitrary_failure_leaks_nothing(self):
         values=env(HBT_EXT_MODE="proof",HBT_EXT_DATE="")

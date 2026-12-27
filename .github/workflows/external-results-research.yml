@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       free_included_confirmed:
-        description: Owner checked included free access, no subscription/overage/top-up
+        description: Owner verified free access, no subscription/overage/top-up, and rights to retain normalized private research evidence
         type: boolean
         default: false
       broadage_spanish_trial_confirmed:
