@@ -109,18 +109,18 @@ class ResultsOnly(unittest.TestCase):
 
     def test_future_or_other_league_or_team_cannot_settle(self):
         future=played(self.rows,1,"t00","t11",33,20,start=DAY+timedelta(days=2))[-1]
-        with mock.patch.object(hbt_feed,"load",return_value=([future],[],{},set())):
+        with mock.patch.object(hbt_feed,"load",side_effect=lambda folder,now,settlement: settlement.append(future)):
             report=hbt_settle.run(self.state,DAY+timedelta(days=1),update=False)
         self.assertEqual(report["newly_settled"],{"picks":0,"forecasts":0})
         real=played(self.rows,1,"t00","t11",33,20)[-1]
         for wrong in (dict(real,league="different"),dict(real,home_team_id="other")):
-            with mock.patch.object(hbt_feed,"load",return_value=([wrong],[],{},set())),self.assertRaises(ValueError):
+            with mock.patch.object(hbt_feed,"load",side_effect=lambda folder,now,settlement: settlement.append(wrong)),self.assertRaises(ValueError):
                 hbt_settle.run(self.state,DAY+timedelta(days=1),update=False)
 
     def test_verified_cached_final_settles_without_touching_feed(self):
         self.strict()
         cached=played(self.rows,2,"t01","t05",31,30)[-1]
-        with mock.patch.object(hbt_feed,"load",return_value=([cached],[],{},set())):
+        with mock.patch.object(hbt_feed,"load",side_effect=lambda folder,now,settlement: settlement.append(cached)):
             report=hbt_settle.run(self.state,DAY+timedelta(days=1),update=False)
         self.assertEqual(report["newly_settled"],{"picks":1,"forecasts":1})
         self.assertEqual(json.loads((self.state/"ledger.json").read_text())["picks"][1]["result"],"win")

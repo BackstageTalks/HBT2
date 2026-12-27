@@ -181,6 +181,21 @@ class Load(unittest.TestCase):
                 f.store(Path(folder) / "no-eliteserien-2026.csv", {**rows, **more})
                 return len(f.load(Path(folder), NOW)[0])
         self.assertEqual(size({}), 120)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "no-eliteserien-2026.csv"
+            rows2 = dict(rows, duplicate=dict(rows["1"], id="121"))
+            f.store(path, rows2)
+            settlement = []
+            self.assertEqual(len(f.load(path.parent, NOW, settlement)[0]), 120)
+            self.assertEqual(len(settlement), 121)
+            rows2["0"]["status"] = "Awarded"
+            rows2["future"] = dict(r, id="122", status="Not started", score="", start_utc="2027-01-02T18:00:00Z")
+            f.store(path, rows2)
+            settlement = []
+            results, fixtures, teams, off = f.load(path.parent, NOW, settlement)
+            self.assertEqual((results, fixtures, off), ([], [], {"hh:0"}))
+            self.assertIn("no-eliteserien:1", teams)
+            self.assertIn("hh:121", {x["event_id"] for x in settlement})
         self.assertEqual(size({"0": dict(rows["0"], start_utc="2027-01-02T18:00:00.000Z")}), 0)
         self.assertEqual(size({"0": dict(rows["1"], id="0", start_utc=rows["1"]["start_utc"].replace("Z", "+00:00"))}), 0)
 

@@ -69,7 +69,8 @@ def run(state, now, update=True, clock=None):
         if any(r["event_id"] not in exact or any(exact[r["event_id"]][k] != r[k] for k in hbt.FIELDS[:5]) for r in before):
             raise ValueError("official refresh changed a stored match identity")
         now = clock() if clock else now
-        cached, _, _, _ = hbt_feed.load(state / "feed", now)
+        cached = []
+        hbt_feed.load(state / "feed", now, cached)
         cached, _ = hbt_nations.join(cached, [])
         rows = rows + cached
         if len({r["event_id"] for r in rows}) != len(rows):
