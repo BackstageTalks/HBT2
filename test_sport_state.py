@@ -111,6 +111,43 @@ class Transport(unittest.TestCase):
         self.assertEqual(real(self.state,"log","-1","--format=%ae").decode().strip(),"")
         self.assertEqual(real(remote,"show",s.BRANCH+":usage.json"),b'{"day":"2030-01-01","calls":42}')
 
+    def test_results_only_commit_excludes_usage_quotes_fixtures_and_feed(self):
+        self.fake_state()
+        remote=self.root/"remote.git"
+        subprocess.run(["git","init","--bare","-q",str(remote)], check=True)
+        s.git(self.state,"init","-q","-b",s.BRANCH)
+        s.git(self.state,"config","user.name","Fixture")
+        s.git(self.state,"config","user.email","")
+        s.git(self.state,"add","-A")
+        s.git(self.state,"commit","-qm","initial")
+        s.git(self.state,"remote","add","origin",str(remote))
+        s.git(self.state,"push","-q","origin","HEAD:refs/heads/"+s.BRANCH)
+        base=s.git(self.state,"rev-parse","HEAD").decode().strip()
+        (self.state/"ledger.json").write_text('{"picks":[],"forecasts":[{"result":"home"}]}')
+        (self.state/"scores.csv").write_text("synthetic final")
+        (self.state/"settlement-report.json").write_text('{"new":1}')
+        for name in ("quotes.json","fixtures.json"):
+            (self.state/name).write_text('{"should_not_push":true}')
+        (self.state/"usage.json").write_text('{"day":"2030-01-01","calls":42}')
+        (self.state/"feed").mkdir(); (self.state/"feed/data.csv").write_text("invented")
+        real=s.git
+        def local(path,*args,authenticated=False):
+            if args[:2]==("remote","get-url"):
+                return b"https://github.com/BackstageTalks/Fictional-Data.git"
+            if authenticated:
+                self.assertEqual(args[0],"push")
+                self.assertNotIn("--force",args)
+            return real(path,*args)
+        with patch.object(s,"git",side_effect=local):
+            s.commit_and_push("settle")
+            real(self.state,"add","quotes.json")
+            with self.assertRaises(ValueError):
+                s.commit_and_push("settle")
+        self.assertEqual(set(real(self.state,"diff","--name-only",base+"..HEAD").decode().splitlines()),
+                         {"ledger.json","scores.csv","settlement-report.json"})
+        self.assertEqual(real(remote,"show",s.BRANCH+":usage.json"),b'{"day":"2030-01-01","calls":3}')
+        self.assertEqual(real(remote,"show",s.BRANCH+":quotes.json"), b"{}")
+
     def test_literal_extraction_does_not_execute_source(self):
         fixture=json.loads(Path("fixtures/synthetic-config.json").read_text())
         model="DRAW_FACTOR = 1.4\nclass Config:\n"+"\n".join(f"    {k} = {v!r}" for k,v in fixture["model"].items())

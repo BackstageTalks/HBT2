@@ -78,6 +78,58 @@ class Feed(unittest.TestCase):
         self.assertIn("429", self.run_feed(Fake(fail=429))["problem"])
         self.assertIn("near", self.run_feed(Fake(left=6))["problem"])
 
+    def test_missing_or_malformed_quota_header_stops_after_first_request(self):
+        for header in (None, "not-a-number"):
+            with self.subTest(header=header):
+                self.root = self.root.with_name("feed-missing" if header is None else "feed-malformed")
+                fake, real = Fake(), Fake.open
+                def cut(request, timeout):
+                    answer = real(fake, request, timeout)
+                    if header is None:
+                        answer.headers.pop("x-ratelimit-requests-remaining")
+                    else:
+                        answer.headers["x-ratelimit-requests-remaining"] = header
+                    return answer
+                fake.open = cut
+                report = self.run_feed(fake, calls=60)
+                self.assertEqual((len(fake.urls), report["requests"]), (1, 1))
+                self.assertIn("matches of the day were not read", report["problem"])
+                self.assertIn("quota header unavailable", report["problem"])
+                self.assertEqual(report["seasons"], 0)
+
+    def test_missing_quota_on_incomplete_daily_page_never_commits_partial_rows(self):
+        self.run_feed(Fake())
+        before = (self.root / "de-2hbl-2026.csv").read_bytes()
+        fake, real = Fake(), Fake.open
+        def cut(request, timeout):
+            answer = real(fake, request, timeout)
+            if "date" in fake.urls[-1][1]:
+                body = json.loads(answer.read())
+                body["pagination"]["totalCount"] = 101
+                answer = io.BytesIO(json.dumps(body).encode())
+                answer.headers = {}
+            return answer
+        fake.open = cut
+        report = self.run_feed(fake, calls=60)
+        self.assertEqual((len(fake.urls), report["requests"]), (1, 1))
+        self.assertIn("matches of the day were not read", report["problem"])
+        self.assertIn("quota header unavailable", report["problem"])
+        self.assertEqual((self.root / "de-2hbl-2026.csv").read_bytes(), before)
+
+    def test_missing_quota_after_complete_daily_lists_stops_optional_history(self):
+        self.run_feed(Fake())
+        fake, real = Fake(), Fake.open
+        def cut(request, timeout):
+            answer = real(fake, request, timeout)
+            if len(fake.urls) == 2:
+                answer.headers.pop("x-ratelimit-requests-remaining")
+            return answer
+        fake.open = cut
+        report = self.run_feed(fake, calls=60)
+        self.assertEqual((len(fake.urls), report["requests"]), (2, 2))
+        self.assertIsNone(report["problem"])
+        self.assertTrue(any("quota header unavailable" in item for item in report["report"]))
+
     def test_an_empty_page_before_the_end_is_not_complete(self):
         fake, real = Fake(), Fake.open
         def cut(request, timeout):

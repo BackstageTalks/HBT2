@@ -212,15 +212,23 @@ def offer(rows, fixtures, quotes, as_of, ledger=None):
                                     for s in SECTIONS}}
 
 
-def settle(rows, ledger, as_of, quotes=(), off=()):
+def settle(rows, ledger, as_of, quotes=(), off=(), *, verified_only=False):
     """Add regulation-time results. A result its source corrects within FINAL is counted again;
-    the pick, its price and its closing price stay. off: matches called off by their league."""
+    the pick, its price and its closing price stay. off: matches called off by their league.
+    verified_only: leave missing or future results pending; only a verified final may settle."""
     ledger = json.loads(json.dumps(ledger))
     if ledger["version"] != VERSION:
         raise ValueError("unknown ledger version")
     results, late = {r["event_id"]: r for r in rows}, set()
     for x in ledger["forecasts"] + ledger["picks"]:
         planned, r = hbt.utc(x["start_utc"]), results.get(x["event_id"])
+        if verified_only:
+            if r is None or r["start_utc"] >= as_of:
+                if "result" not in x and as_of - planned > LATE:
+                    late.add(x["event_id"])
+                continue
+            if r["league"] != x["league"]:
+                raise ValueError("result from a different league")
         if "result" in x:
             same = r and x.get("score") == [r["home_goals"], r["away_goals"]] and (abs(r["start_utc"] - planned) > MOVED) == (x["result"] == "void")
             if r is None or same or as_of - planned > FINAL:

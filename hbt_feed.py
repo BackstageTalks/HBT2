@@ -120,8 +120,14 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
         nonlocal spent, left
         rows, total, offset = [], None, 0
         while total is None or offset < total:
-            if spent >= calls or left is not None and left <= reserve or reserve > RESERVE and spent and left is None:
-                raise Budget("budget of this run used" if spent >= calls else "daily limit of the plan is near")
+            if spent >= calls:
+                raise Budget("budget of this run used")
+            # The first response consumes one request. Missing/malformed quota
+            # telemetry cannot authorize a second request, including the daily lists.
+            if spent and left is None:
+                raise Budget("quota header unavailable; no further requests")
+            if left is not None and left <= reserve:
+                raise Budget("daily limit of the plan is near")
             if spent:
                 pause(1.2)
             spent += 1
