@@ -34,6 +34,14 @@ def save(path, data):
 
 def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None, clock=None, pause=time.sleep):
     """clock: the time after the prices were read; reading them takes minutes."""
+    ledger = load(state / "ledger.json", hbt_offer.empty())
+    if ledger.get("version") == "hbt-offer-v3":
+        # v4 changes new offers only. Preserve every issued record and correction.
+        ledger = dict(ledger, version="hbt-offer-v4")
+    if ledger.get("version") != hbt_offer.VERSION:
+        raise ValueError("unknown ledger version")
+    if not all(isinstance(ledger.get(k), list) for k in ("forecasts", "picks")):
+        raise ValueError("invalid ledger records")
     scores, notes, look, info = state / "scores.csv", [], [], []      # notes: a second run may help; look: only a person
     if update:
         require_private_config()
@@ -51,9 +59,12 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
         info += feed.get("report", [])
         notes += [feed["problem"]] if feed["problem"] else []
     rows, fixtures = hbt.scores(scores), load(state / "fixtures.json", [])
-    more_rows, more_fixtures, more_teams, off = hbt_feed.load(state / "feed", now)
+    settlement = []
+    more_rows, more_fixtures, more_teams, off = hbt_feed.load(state / "feed", now, settlement)
     nations, national = hbt_nations.history()
     more_rows, more_fixtures = hbt_nations.join(more_rows, more_fixtures)
+    settlement, _ = hbt_nations.join(settlement, [])
+    settlement = rows + nations + settlement
     rows, fixtures, teams = rows + nations + more_rows, fixtures + more_fixtures, {**teams, **national, **more_teams}
     names = load(private_path("names.json"), {"teams": {}})["teams"]        # the bookmakers' spellings, proved by results
     for team, spellings in names.items():
@@ -75,8 +86,7 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
         info += prices
         save(state / "quotes.json", quotes)
     now = clock() if clock else now
-    ledger = load(state / "ledger.json", hbt_offer.empty())
-    ledger, settled = hbt_offer.settle(rows, ledger, now, quotes, off)
+    ledger, settled = hbt_offer.settle(settlement, ledger, now, quotes, off)
     ledger, offered = hbt_offer.offer(rows, fixtures, fresh, now, ledger)
     save(state / "ledger.json", ledger)
     ahead = {f["event_id"] for f in fixtures if hbt.utc(f["start_utc"]) > now}

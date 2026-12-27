@@ -209,6 +209,17 @@ class Prices(unittest.TestCase):
 
 
 class Daily(unittest.TestCase):
+    def test_unknown_ledger_stops_before_collection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            old = dict(o.empty(), version="hbt-offer-v5")
+            hbt_daily.save(state / "ledger.json", old)
+            with mock.patch.object(hbt_daily.subprocess, "run") as collect:
+                with self.assertRaisesRegex(ValueError, "unknown ledger"):
+                    hbt_daily.run(state, {}, NOON)
+                collect.assert_not_called()
+            self.assertEqual(hbt_daily.load(state / "ledger.json", None), old)
+
     def test_two_days(self):
         rows = season()
         teams = {t: {"name": t.upper(), "aliases": [t]} for t in {r["home_team_id"] for r in rows}}
@@ -237,6 +248,11 @@ class Daily(unittest.TestCase):
             after = [dict(r, start_utc=r["start_utc"].isoformat()) for r in played(rows, 1, "t00", "t11", 33, 20)]
             hbt_daily.hdb_update.save(state / "scores.csv", after)
             step(NOON + timedelta(days=1))
+            settled = hbt_daily.load(state / "ledger.json", None)
+            hbt_daily.save(state / "ledger.json", dict(settled, version="hbt-offer-v3"))
+            for _ in range(2):
+                step(NOON + timedelta(days=1))
+                self.assertEqual(hbt_daily.load(state / "ledger.json", None), settled)
             board = hbt_display.board(json.loads((state / "ledger.json").read_text()), teams, NOON + timedelta(days=1))
             self.assertEqual(board["cards"]["daily"][str(DAY.date())][0]["score"], [33, 20])
 

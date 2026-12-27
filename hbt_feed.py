@@ -188,8 +188,8 @@ def regulation(r):
     return score if score and sum(score) >= 30 else None      # less is a forfeit
 
 
-def load(folder, now):
-    """Results, fixtures, teams and called off matches of the leagues that have enough history."""
+def load(folder, now, settlement=None):
+    """Gate pricing and model history only. Settlement keeps each exact provider ID."""
     results, fixtures, teams, off = [], [], {}, set()
     every = {}
     for path in sorted(folder.glob("*-20??.csv")):
@@ -199,8 +199,7 @@ def load(folder, now):
     for league, rows in every.items():
         done = {k: regulation(r) for k, r in rows.items()}
         when = lambda r: datetime.fromisoformat(r["start_utc"].replace("Z", "+00:00"))
-        if len({(when(r), r["home_id"], r["away_id"]) for k, r in rows.items() if done[k] and when(r) <= now and r["home_id"] != r["away_id"]}) < MIN_HISTORY and league != "wc-men":
-            continue
+        eligible = len({(when(r), r["home_id"], r["away_id"]) for k, r in rows.items() if done[k] and when(r) <= now and r["home_id"] != r["away_id"]}) >= MIN_HISTORY or league == "wc-men"
         played = Counter()
         for k, r in sorted(rows.items(), key=lambda x: x[1]["start_utc"]):
             start = datetime.fromisoformat(r["start_utc"].replace("Z", "+00:00"))
@@ -215,11 +214,15 @@ def load(folder, now):
             if done[k]:
                 key = start, home, away
                 played[key] += 1
-                if start <= now and played[key] == 1:
-                    results.append(dict(e, home_goals=done[k][0], away_goals=done[k][1]))
+                if start <= now:
+                    result = dict(e, home_goals=done[k][0], away_goals=done[k][1])
+                    if settlement is not None:
+                        settlement.append(result)
+                    if eligible and played[key] == 1:
+                        results.append(result)
             elif r["status"] in ("Cancelled", "Awarded", "Abandoned"):
                 off.add(e["event_id"])
-            elif r["status"] == "Not started":
+            elif eligible and r["status"] == "Not started":
                 fixtures.append(dict(e, start_utc=start.isoformat(), phase="regular" if r["week"] in ("",) or r["week"].isdigit() else "playoff"))
     return results, fixtures, teams, off
 
