@@ -20,6 +20,7 @@ import hbt_feed
 import hbt_nations
 import hbt_offer
 import hbt_pulse
+from hbt_pulse_budget import research_reserved
 import hdb_update
 from hbt_runtime import private_path, require_private_config
 
@@ -78,7 +79,8 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
             save(state / "usage.json", usage)
             if keep_usage:
                 keep_usage()
-        fresh, _, more, prices = hbt_pulse.collect(fixtures, teams, load(state / "usage.json", {}), usage_saved, now if clock is None else None, opener, pause)
+        fresh, _, more, prices = hbt_pulse.collect(fixtures, teams, load(state / "usage.json", {}), usage_saved, now if clock is None else None, opener, pause,
+                                                    lambda day: research_reserved(state, day))
         fixtures, fresh = hbt_nations.retime(fixtures, fresh)
         known = {(q["event_id"], q["bookmaker"], q["observed_utc"]) for q in quotes}
         quotes += [q for q in fresh if (q["event_id"], q["bookmaker"], q["observed_utc"]) not in known]

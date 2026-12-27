@@ -1,8 +1,9 @@
 """Slovak pre-match prices from Pulse: Niké, Tipsport and Fortuna, 1X2 and total goals.
 
-Only these prices make a pick. The plan allows one request a minute per bookmaker and is shared with BlinQ tennis
-and TTBT. GAP leaves every second minute to their single retry. A run asks only on a day with a match still to come, at most PAGES pages per bookmaker and
-CALLS_A_DAY in all. The whole run is reserved before its first request. The key is never printed.
+Only these prices make a pick. The assigned HBT Pulse key is used only for handball. GAP retains the conservative
+existing request pace. A run asks only on a day with a match still to come, at most PAGES pages per bookmaker and
+CALLS_A_DAY including this key's durable private research receipts. The whole ordinary run is reserved before its
+first request; the ordinary usage ledger remains separate from research receipts. The key is never printed.
 """
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import hbt
+from hbt_pulse_budget import DAILY_CAP, room
 from hbt_offer import day_of
 from hbt_runtime import private_path
 
@@ -27,7 +29,7 @@ BOOKS = {"nike-sk": "Niké", "tipsport": "Tipsport", "fortuna-sk": "Fortuna"}
 # Tipsport keeps men and women under one league name; there "Ž" is added to the league of a women's match.
 def leagues():
     return json.loads(private_path("names.json").read_text(encoding="utf-8"))["leagues"]
-PAGES, GAP, CALLS_A_DAY = 12, 125, 160
+PAGES, GAP, CALLS_A_DAY = 12, 125, DAILY_CAP
 RUN = len(BOOKS) * (PAGES + 1)      # one retry per bookmaker
 NATIONS = "wc-men"      # hbt_nations.py; its source does not know the hour of a match, see retime()
 NEAR = timedelta(minutes=45)       # maximum allowed time difference
@@ -235,7 +237,7 @@ def wanted(fixtures, now):
     return any(hbt.utc(f["start_utc"]) > now and day_of(hbt.utc(f["start_utc"])) == day_of(now) for f in fixtures)
 
 
-def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=time.sleep):
+def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=time.sleep, research_usage=None):
     """usage: {day, calls}. save_usage must be durable before the first request.
 
     Returns quotes, usage, notes (need a look) and info (normal: a missing bookmaker, a match we do not know)."""
@@ -245,7 +247,11 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
     if not wanted(fixtures, clock()):
         return [], usage, [], ["no match to come today, no request sent"]
     key = os.environ.get(KEY, "").strip()
-    if not key or usage["calls"] + RUN > CALLS_A_DAY:
+    try:
+        research = research_usage(today) if research_usage is not None else 0
+    except (ValueError, TypeError, OSError):
+        return [], usage, ["prices: invalid research receipts, no request sent"], []
+    if not key or not room(usage["calls"], research, RUN):
         return [], usage, [f"prices: {'no key ' + KEY if not key else 'daily limit'}, no request sent"], []
     before = usage["calls"]
     usage["calls"] = before + RUN

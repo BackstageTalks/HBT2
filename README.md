@@ -23,3 +23,79 @@ Before cutover record the state commit, manifest checksums and row counts. Confi
 ## Optional results-only settlement (manual, inactive until separately approved)
 
 `settle.yml` is dispatch-only and requires `SPORT_SPLIT_ENABLED=on` and a separate `HBT_SETTLE_ENABLED=on` gate. It shares the daily `hbt-state` concurrency group. This path refreshes the existing official public result pages and uses already cached feed finals. It does not fetch provider odds or feed data, reserve API calls, create offers, or auto-void missing results. Existing frozen predictions/quotes remain unchanged. The state writer stages only scores, ledger and a private settlement report; partial official-source failure is flagged. The current daily workflow and its schedules/rules are unchanged. Only dispatch after the cutover/approval owner verifies no competing writers. The existing display workflow identity and path are unchanged.
+
+### Optional handball API.SH research pilot
+
+The manual `ash-research.yml` workflow is off unless the independent
+`HBT_ASH_RESEARCH=on` switch and the existing split switch are both enabled.
+It has no cron, board publishing, model updates, paid balance purchase, public
+data, or artifacts. Use `mode=proof` first: only the free [account endpoint](https://api.sh/docs)
+runs, and only numeric quota/headroom and fixed status/time are logged when
+the response proves the expected free-only account and limits.
+
+Before an owner-approved `harvest` dispatch, the owner must check the billing
+account is free-only, its auto top-up is **OFF**, hard daily and monthly
+account limits are set and other account traffic is clear. The documented
+account response does not itself prove auto top-up is off; the dispatch
+attestation is mandatory. The program requires the documented free bucket
+only (no plan/pay-as-you-go), actual current positive remaining balance and
+both hard account caps (at most 1,000), and rechecks them before every data
+request. The pilot allows at most three consecutive past UTC dates, one
+credit per date. Specify a verified public tournament or category id
+(optionally); otherwise the [SofaScore matches endpoint](https://api.sh/docs/sofascore-matches)
+returns its top 20 handball tournaments, not necessarily every competition.
+
+Research query claims are committed privately before calls, under the same
+state writer lock. Every request is sequential; first error, unknown charge,
+wrong date/scope, missing raw usable period evidence or unexpected balance
+change stops the pilot. Partial success is retained privately; a previously
+claimed date/scope is never bought again by this workflow. In particular,
+an interrupted run requires manual review of the claim and provider receipt,
+not an automatic retry. [Free re-fetch](https://api.sh/docs) of a prior
+request may be possible for 30 days using its exact known request id; it is
+not implemented here and no account call logs are scanned. The raw archive
+and receipt are private research evidence, not canonical HDB data. Identity
+and score/period arithmetic must be verified before an offline HDB import.
+Only new claim/response/receipt paths under `research/api-sh-handball/` may
+be added to the existing private state branch. No old rows are replaced.
+
+## Optional Pulse historical result research (manual, inactive)
+
+`pulse-results-research.yml` is a private research collector, not a new daily
+board or settlement path. It requires `SPORT_SPLIT_ENABLED=on`, a separate
+`HBT_PULSE_RESEARCH=on` gate, the exact private HBT data repository, the HBT-only
+`PULSE_PRO` secret and explicit confirmation of that account's included plan.
+The first pilot is one page each from three documented result endpoints
+(Tipsport, DOXXbet SK and Winamax FR); an explicitly selected bound of up to
+three pages each permits at most nine requests in a Bratislava calendar day.
+No automatic retries, key switching, new crons or production changes. It shares
+the existing `hbt-state` concurrency group; it does not change the ordinary
+`usage.json` counter and leaves headroom for an ordinary 39-call reservation.
+Ordinary price collection counts the same-day durable research receipts before
+its existing reservation, so ordinary calls plus research attempts never exceed
+the same local 160/day HBT cap. Corrupt receipts stop price requests; even a
+crash after a receipt retains its reservation.
+Research never consumes another sport's key or local budget.
+
+A successful rate header identifies a per-second pacing window, not a monthly
+quota or plan proof; the owner confirms the active included HBT account before
+running. Missing/inconsistent headers, HTTP errors including 429, unknown page
+shape, repeated IDs, state conflicts or a failed private receipt push stop the
+collector. A day with any prior research receipt is not replayed. Each physical
+attempt has an immutable private receipt before the network request, and each
+successful verified page stores a compact private gzip record under
+`research/pulse-handball/`. No provider names or payloads are printed to the
+public workflow logs and no CI artifacts are uploaded. Only status, counts and
+time are reported. Receipt and page pushes are checked against the exact
+private branch head, with no force push.
+
+The result archive is typically only the previous 30 days, and differs by
+bookmaker. Provider result status, score, kickoff and two-half arithmetic are
+validated conservatively; ambiguous halves are held, not guessed. All entries
+remain unlinked research evidence, never automatic canonical HDB results or
+issued predictions. Review exact match identity, official final/period scores
+and license/provenance before a later separately validated NULL-only HDB import.
+Endpoint references: https://api.pulsescore.net/api/tipsport/doc,
+https://api.pulsescore.net/api/doxxbet-sk/doc,
+https://api.pulsescore.net/api/winamax/doc and
+https://pulsescore.net/blog/getting-started-with-pulsescore-api.
