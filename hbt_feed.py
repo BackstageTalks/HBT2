@@ -151,7 +151,11 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
             changed = {}
             for m in pages("/matches", date=str(day)):
                 league, year = ours.get(m["league"]["id"]), m["league"].get("season")
-                if league and f"{league}-{year}" in state["seasons"]:
+                # A January World Championship can use its calendar year while
+                # clubs still use last July's season. A daily page is never a
+                # complete season, so keep it out of the annual refresh index.
+                wc_daily = league == "wc-men" and day.year > current and str(year) == str(day.year)
+                if league and (f"{league}-{year}" in state["seasons"] or wc_daily):
                     changed.setdefault(f"{league}-{year}", {})[str(m["id"])] = row(m)
             for name, rows in changed.items():
                 store(folder / f"{name}.csv", read(folder / f"{name}.csv") | rows)
