@@ -1,5 +1,6 @@
 """Synthetic daily pages only. No provider, production data or state."""
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,9 @@ import hbt_feed as feed
 
 class WorldCalendar(unittest.TestCase):
     def setUp(self):
+        switch = patch.dict(os.environ, {"HBT_WC_CALENDAR": "on"})
+        switch.start()
+        self.addCleanup(switch.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -60,3 +64,91 @@ class WorldCalendar(unittest.TestCase):
                      self.match(None, number=5), self.match("2027/01", number=6))
         self.assertEqual([p.name for p in self.root.glob("*.csv")], ["wc-men-2026.csv"])
         self.assertEqual([f["event_id"] for f in feed.load(self.root, self.now)[1]], ["hh:1"])
+
+    def test_both_changes_of_label_keep_one_verified_final_and_exact_id(self):
+        self.refresh(self.match(2027), self.match(2026, number=2))
+        self.now += timedelta(days=1)
+        self.refresh(self.match(2026, final=True), self.match(2027, number=2, final=True))
+        settlement = []
+        results, pending, _, off = feed.load(self.root, self.now, settlement)
+        self.assertEqual((pending, off), ([], set()))
+        # Two exact provider IDs. Only one physical fixture enters model history.
+        self.assertEqual(len(results), 1)
+        self.assertCountEqual([(r["event_id"], r["home_goals"], r["away_goals"])
+                               for r in settlement], [("hh:1", 29, 27), ("hh:2", 29, 27)])
+
+    def test_duplicate_conflicts_are_neither_fixtures_nor_settlements(self):
+        self.refresh(*(self.match(2026, number=i, final=True) for i in range(1, 7)))
+        self.now += timedelta(days=1)
+        items = [self.match(2027, number=i, final=True) for i in range(1, 7)]
+        items[0]["state"]["score"]["current"] = "33-23"
+        items[1]["homeTeam"]["id"] = 99
+        items[2]["state"] = {"description": "Cancelled"}
+        items[3]["date"] = "2027-01-13T19:00:00Z"
+        items[4]["state"]["score"]["current"] = "10-0"
+        items[5]["state"]["description"] = "Finished after extra time"  # missing halves
+        self.refresh(*items)
+        settlement = []
+        with self.assertWarnsRegex(RuntimeWarning, "withheld: 6"):
+            self.assertEqual(feed.load(self.root, self.now, settlement), ([], [], {}, set()))
+        self.assertEqual(settlement, [])
+
+    def test_matching_final_or_cancellation_is_independent_of_filename(self):
+        self.now += timedelta(days=1)
+        older, newer = self.match(2026, final=True), self.match(2027, final=True)
+        newer["date"] = "2027-01-13T19:00:00+01:00"
+        newer["state"] = {"description": "Finished after extra time",
+                          "score": {"current": "33-32", "firstHalf": "14-13", "secondHalf": "15-14"}}
+        cancelled = self.match(2026, number=2)
+        cancelled["state"] = {"description": "Cancelled"}
+        self.refresh(older, newer, cancelled, self.match(2027, number=2))
+        settlement = []
+        results, pending, _, off = feed.load(self.root, self.now, settlement)
+        self.assertEqual((results, pending, off), (settlement, [], {"hh:2"}))
+        self.assertEqual([r["event_id"] for r in settlement], ["hh:1"])
+
+    def test_switch_off_retains_index_filter_and_ordinary_file_order(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.refresh(self.match(2027))
+            self.assertEqual(list(self.root.glob("*.csv")), [])
+            self.assertEqual(feed.load(self.root, self.now), ([], [], {}, set()))
+        self.refresh(self.match(2027))
+        self.now += timedelta(days=1)
+        self.refresh(self.match(2026, final=True))
+        with patch.dict(os.environ, {"HBT_WC_CALENDAR": "off"}):
+            self.assertEqual([r["event_id"] for r in feed.load(self.root, self.now)[1]], ["hh:1"])
+
+    def test_future_or_unverified_final_cannot_settle_or_create_an_offer(self):
+        self.refresh(self.match(2027), self.match(2026, final=True))
+        with self.assertWarnsRegex(RuntimeWarning, "withheld: 1"):
+            self.assertEqual(feed.load(self.root, self.now), ([], [], {}, set()))
+        self.now += timedelta(days=1)
+        uncertain = self.match(2026, final=True)
+        uncertain["state"] = {"description": "Finished unknown", "score": {
+            "current": "29-27", "firstHalf": "14-13", "secondHalf": "15-14"}}
+        self.refresh(uncertain)
+        with self.assertWarnsRegex(RuntimeWarning, "withheld: 1"):
+            self.assertEqual(feed.load(self.root, self.now), ([], [], {}, set()))
+
+    def test_pending_repeat_and_conflict_with_third_copy(self):
+        self.refresh(self.match(2027), self.match(2026))
+        self.assertEqual([f["event_id"] for f in feed.load(self.root, self.now)[1]], ["hh:1"])
+        self.now += timedelta(days=1)
+        other = self.match(2025, final=True)
+        other["state"]["score"]["current"] = "33-27"
+        self.refresh(other, self.match(2026, final=True))
+        with self.assertWarnsRegex(RuntimeWarning, "withheld: 1"):
+            self.assertEqual(feed.load(self.root, self.now), ([], [], {}, set()))
+
+    def test_partial_or_malformed_csv_evidence_does_not_abort_loading(self):
+        self.refresh(self.match(2027), self.match(2026, final=True))
+        pending = feed.read(self.root / "wc-men-2027.csv")["1"]
+        final = feed.read(self.root / "wc-men-2026.csv")["1"]
+        later = self.now + timedelta(days=1)
+        for field in feed.FIELDS:
+            broken = dict(final)
+            broken.pop(field)
+            self.assertIsNone(feed._wc_duplicate([pending, broken], later))
+            self.assertIsNone(feed._wc_duplicate([pending, dict(final, **{field: None})], later))
+        for changed in ({"id": "2"}, {"start_utc": "invalid"}, {"start_utc": "2027-01-13T18:00:00"}):
+            self.assertIsNone(feed._wc_duplicate([pending, dict(final, **changed)], later))

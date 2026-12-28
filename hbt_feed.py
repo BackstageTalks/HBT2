@@ -8,7 +8,7 @@ and goals by halves. load() turns the files into the results, fixtures and teams
 """
 import argparse
 import csv
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import time
+import warnings
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -94,6 +95,10 @@ def season_of(now):
     return now.year if now.month >= 7 else now.year - 1
 
 
+def wc_calendar():
+    return os.environ.get("HBT_WC_CALENDAR") == "on"
+
+
 def read(path):
     if not path.exists():
         return {}
@@ -154,7 +159,7 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
                 # A January World Championship can use its calendar year while
                 # clubs still use last July's season. A daily page is never a
                 # complete season, so keep it out of the annual refresh index.
-                wc_daily = league == "wc-men" and day.year > current and str(year) == str(day.year)
+                wc_daily = wc_calendar() and league == "wc-men" and day.year > current and str(year) == str(day.year)
                 if league and (f"{league}-{year}" in state["seasons"] or wc_daily):
                     changed.setdefault(f"{league}-{year}", {})[str(m["id"])] = row(m)
             for name, rows in changed.items():
@@ -192,14 +197,60 @@ def regulation(r):
     return score if score and sum(score) >= 30 else None      # less is a forfeit
 
 
+def _wc_duplicate(copies, now):
+    """Resolve one provider ID across seasons. Reject contradictory evidence."""
+    if any(not all(isinstance(r.get(field), str) for field in FIELDS) for r in copies):
+        return None
+    if len({r["id"] for r in copies}) != 1 or not copies[0]["id"].strip():
+        return None
+    try:
+        identity = {(datetime.fromisoformat(r["start_utc"].replace("Z", "+00:00")),
+                     r["home_id"], r["away_id"]) for r in copies}
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if len(identity) != 1:
+        return None
+    start, home, away = identity.pop()
+    if not start.tzinfo or not home.strip() or not away.strip() or home == away:
+        return None
+    terminal = {}
+    for r in copies:
+        status = r["status"] or ""
+        if status in ("Finished", "Finished after extra time", "Finished after penalties"):
+            goals = regulation(r)
+            if not goals or start > now:
+                return None
+            terminal[goals] = r
+        elif status in ("Cancelled", "Awarded", "Abandoned"):
+            terminal["off"] = r
+        elif status not in ("Not started", "In progress"):
+            return None
+    if terminal:
+        return next(iter(terminal.values())) if len(terminal) == 1 else None
+    return copies[0] if all(r["status"] == "Not started" for r in copies) else None
+
+
 def load(folder, now, settlement=None):
     """Gate pricing and model history only. Settlement keeps each exact provider ID."""
     results, fixtures, teams, off = [], [], {}, set()
     every = {}
+    championship = defaultdict(list)
     for path in sorted(folder.glob("*-20??.csv")):
         league = path.stem[:-5]
-        if league in {x[2] for x in LEAGUES} - OFFICIAL:
+        if league == "wc-men" and wc_calendar():
+            every.setdefault(league, {})
+            for key, entry in read(path).items():
+                championship[key].append(entry)
+        elif league in {x[2] for x in LEAGUES} - OFFICIAL:
             every.setdefault(league, {}).update(read(path))
+    if championship:
+        for key, copies in championship.items():
+            resolved = copies[0] if len(copies) == 1 else _wc_duplicate(copies, now)
+            if resolved and key:
+                every["wc-men"][key] = resolved
+        conflicts = len(championship) - len(every["wc-men"])
+        if conflicts:
+            warnings.warn(f"World Championship season conflicts withheld: {conflicts}", RuntimeWarning)
     for league, rows in every.items():
         done = {k: regulation(r) for k, r in rows.items()}
         when = lambda r: datetime.fromisoformat(r["start_utc"].replace("Z", "+00:00"))
