@@ -16,6 +16,7 @@ from statistics import NormalDist, median
 from zoneinfo import ZoneInfo
 
 import hbt
+import hbt_sk
 import hbt_model as v1
 import hbt_nations
 from hbt_feed import MIN_HISTORY
@@ -53,6 +54,8 @@ def books(e, quotes, as_of):
     newest = {}
     for q in quotes:
         if not isinstance(q, dict) or q.get("event_id") != e["event_id"]:
+            continue
+        if hbt_sk.enabled() and not hbt_sk.verified(q):
             continue
         board, _ = hbt.validated_quotes(e, q, as_of)
         if board:
