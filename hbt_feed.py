@@ -99,6 +99,15 @@ def wc_calendar():
     return os.environ.get("HBT_WC_CALENDAR") == "on"
 
 
+def _on_utc_day(m, day):
+    """The unindexed WC exception accepts only aware starts on the requested UTC day."""
+    try:
+        start = datetime.fromisoformat(m["date"].replace("Z", "+00:00"))
+        return start.tzinfo is not None and start.astimezone(timezone.utc).date() == day
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def read(path):
     if not path.exists():
         return {}
@@ -159,7 +168,8 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
                 # A January World Championship can use its calendar year while
                 # clubs still use last July's season. A daily page is never a
                 # complete season, so keep it out of the annual refresh index.
-                wc_daily = wc_calendar() and league == "wc-men" and day.year > current and str(year) == str(day.year)
+                wc_daily = (wc_calendar() and league == "wc-men" and day.year > current
+                            and str(year) == str(day.year) and _on_utc_day(m, day))
                 if league and (f"{league}-{year}" in state["seasons"] or wc_daily):
                     changed.setdefault(f"{league}-{year}", {})[str(m["id"])] = row(m)
             for name, rows in changed.items():

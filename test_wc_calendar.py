@@ -65,6 +65,33 @@ class WorldCalendar(unittest.TestCase):
         self.assertEqual([p.name for p in self.root.glob("*.csv")], ["wc-men-2026.csv"])
         self.assertEqual([f["event_id"] for f in feed.load(self.root, self.now)[1]], ["hh:1"])
 
+    def test_unindexed_calendar_exception_requires_requested_utc_day(self):
+        same_day_offset = self.match(2027, number=1)
+        same_day_offset["date"] = "2027-01-14T00:30:00+01:00"  # Jan 13 UTC
+        invalid = []
+        for number, day in enumerate(("2027-01-20T18:00:00Z", "2027-01-13T23:30:00-01:00",
+                                      "2027-01-13T18:00:00", "invalid", None), 2):
+            event = self.match(2027, number=number)
+            event["date"] = day
+            invalid.append(event)
+        indexed_other_day = self.match(2026, number=7)
+        indexed_other_day["date"] = "2027-01-20T18:00:00Z"
+        self.refresh(same_day_offset, *invalid, indexed_other_day)
+        self.assertEqual(set(feed.read(self.root / "wc-men-2027.csv")), {"1"})
+        self.assertEqual(set(feed.read(self.root / "wc-men-2026.csv")), {"7"})
+        self.assertCountEqual([f["event_id"] for f in feed.load(self.root, self.now)[1]],
+                              ["hh:1", "hh:7"])
+
+    def test_calendar_switch_is_bound_to_daily_and_settlement_processes(self):
+        workflows = Path(__file__).resolve().parent / ".github" / "workflows"
+        for filename, step, module in (("daily.yml", "Run and reserve usage before requests", "hbt_daily"),
+                                       ("settle.yml", "Settle verified final scores only", "hbt_settle")):
+            with self.subTest(workflow=filename):
+                source = (workflows / filename).read_text(encoding="utf-8")
+                body = source.split(f"      - name: {step}\n", 1)[1].split("\n      - ", 1)[0]
+                self.assertIn("          HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}\n", body)
+                self.assertIn(f"python3 -m {module} ", body)
+
     def test_both_changes_of_label_keep_one_verified_final_and_exact_id(self):
         self.refresh(self.match(2027), self.match(2026, number=2))
         self.now += timedelta(days=1)

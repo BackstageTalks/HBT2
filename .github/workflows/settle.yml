@@ -34,6 +34,7 @@ jobs:
         id: result
         env:
           HBT_RUNTIME_CONFIG: .private/config.json
+          HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}
         run: |
           code=0
           python3 -m hbt_settle --state state >/dev/null 2>&1 || code=$?
