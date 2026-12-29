@@ -19,6 +19,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import hbt
+import hbt_sk
 from hbt_pulse_budget import DAILY_CAP, room
 from hbt_offer import day_of
 from hbt_runtime import private_path
@@ -114,8 +115,10 @@ def prices(market, sides):
     """All sides of one open market with a usable price, or None."""
     out = {}
     for s in market.get("selections") or []:
+        if not on(s):
+            return None
         side = s.get("canonicalOutcome")
-        if not on(s) or side not in sides or side in out or not hbt.positive_decimal(s.get("odds")):
+        if not isinstance(side, str) or side not in sides or side in out or not hbt.positive_decimal(s.get("odds")):
             return None
         out[side] = float(s["odds"])
     return {name: out[side] for side, name in sides.items()} if set(out) == set(sides) else None
@@ -147,6 +150,9 @@ def parse(book, events, fixtures, teams, now):
     two possible matches mean no price. At least one team must match by its whole name.
     A league name we have not met is tried only against our leagues of the same country and sex this bookmaker has no name for
     yet, never for a cup or youth, and there both teams must match by the whole name."""
+    strict = hbt_sk.enabled()
+    if strict and book not in hbt_sk.BOOKS:
+        return [], []
     ours = {}
     for f in fixtures:
         ours.setdefault((f["home_team_id"], f["away_team_id"]), []).append(f)
@@ -185,12 +191,17 @@ def parse(book, events, fixtures, teams, now):
             unknown.append(f"{BOOKS[book]}: {' – '.join(names)} ({league})")
             continue
         joined[fixture["event_id"]] += 1
+        # A conflicting second event still makes this fixture ambiguous.
+        source = hbt_sk.receipt(book, e) if strict else None
+        if strict and source is None:
+            continue
         found = snapshot(e)
         if fixture.get("turned") and "1x2" in found:
             found["1x2"] = dict(found["1x2"], home=found["1x2"]["away"], away=found["1x2"]["home"])
         if found and changed <= read + timedelta(minutes=2) and read - changed <= timedelta(hours=6):
-            out.append(dict(event_id=fixture["event_id"], start_utc=fixture["start_utc"], settlement="regular_time", bookmaker=BOOKS[book],
-                            observed_utc=read.isoformat(), book_start_utc=start.isoformat(), book_changed_utc=changed.isoformat(), **found))
+            out.append(dict(event_id=fixture["event_id"], start_utc=fixture["start_utc"], settlement="regular_time", bookmaker=hbt_sk.BOOKS[book] if strict else BOOKS[book],
+                            observed_utc=read.isoformat(), book_start_utc=start.isoformat(), book_changed_utc=changed.isoformat(),
+                            **({"sk_source": source} if strict else {}), **found))
     # one bookmaker, two offers of one match, even a closed one: do not guess
     return [q for q in out if joined[q["event_id"]] == 1], unknown
 
@@ -212,6 +223,9 @@ def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(t
         spent += 1
         try:
             body = ask(book, page, key, opener)
+            # A conflicting page invalidates the source, even if its events are malformed.
+            if hbt_sk.enabled() and isinstance(body, dict) and not hbt_sk.country_agrees(body):
+                return [], spent, f"{BOOKS[book]}: inconsistent bookmaker country"
             found, more = body["events"], body.get("hasNextPage")
             if not isinstance(found, list):
                 raise ValueError
@@ -251,13 +265,15 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
         research = research_usage(today) if research_usage is not None else 0
     except (ValueError, TypeError, OSError):
         return [], usage, ["prices: invalid research receipts, no request sent"], []
-    if not key or not room(usage["calls"], research, RUN):
+    active = tuple(b for b in BOOKS if not hbt_sk.enabled() or b in hbt_sk.BOOKS)
+    reserve = len(active) * (PAGES + 1)
+    if not key or not room(usage["calls"], research, reserve):
         return [], usage, [f"prices: {'no key ' + KEY if not key else 'daily limit'}, no request sent"], []
     before = usage["calls"]
-    usage["calls"] = before + RUN
+    usage["calls"] = before + reserve
     save_usage(usage)
-    with ThreadPoolExecutor(len(BOOKS)) as pool:
-        answers = dict(zip(BOOKS, pool.map(lambda b: board(b, key, opener, pause, clock), BOOKS)))
+    with ThreadPoolExecutor(len(active)) as pool:
+        answers = dict(zip(active, pool.map(lambda b: board(b, key, opener, pause, clock), active)))
     usage["calls"] = before + sum(spent for _, spent, _ in answers.values())
     save_usage(usage)
     quotes, info, failed, seen = [], [], 0, clock()
@@ -266,4 +282,4 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
         quotes += rows
         info += [f"{BOOKS[book]}: {len(events)} matches, {len(rows)} ours"] + ([problem] if problem else []) + [f"not joined: {x}" for x in unknown]
         failed += bool(problem)
-    return quotes, usage, ["prices: no bookmaker answered well"] if failed == len(BOOKS) and not quotes else [], info
+    return quotes, usage, ["prices: no bookmaker answered well"] if failed == len(active) and not quotes else [], info
