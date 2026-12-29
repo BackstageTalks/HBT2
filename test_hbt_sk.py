@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import unittest
 from unittest import mock
 import hbt
@@ -54,3 +55,26 @@ class StrictSK(unittest.TestCase):
         self.assertTrue(ledger["picks"])
         new,_=offer.offer(season(),fx,[q],NOON,ledger)
         self.assertEqual(new["picks"],ledger["picks"])
+
+
+    def test_flag_is_strict_opt_in(self):
+        for value in (None, '', 'off', 'true', 'ON', 'invalid'):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {}, clear=True):
+                if value is not None:
+                    os.environ[hbt_sk.FLAG] = value
+                self.assertFalse(hbt_sk.enabled())
+        self.assertTrue(hbt_sk.enabled())
+
+    def test_runtime_workflow_steps_map_same_strict_flag(self):
+        # Both entry points call offer.settle(), and daily also collects and
+        # issues. Merely defining the repository variable does not export it.
+        for filename, step, command in (
+            ('daily.yml', 'Run and reserve usage before requests', 'python3 -m hbt_daily'),
+            ('settle.yml', 'Settle verified final scores only', 'python3 -m hbt_settle'),
+        ):
+            with self.subTest(workflow=filename):
+                workflow = (Path(__file__).parent / '.github/workflows' / filename).read_text()
+                runtime = workflow.split('      - name: ' + step + '\n', 1)[1].split('      - name:', 1)[0]
+                env, run = runtime.split('        run:', 1)
+                self.assertIn('          HBT_SK_ONLY_ENABLED: ${{ vars.HBT_SK_ONLY_ENABLED }}', env.splitlines())
+                self.assertIn(command, run)
