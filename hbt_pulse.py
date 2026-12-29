@@ -159,9 +159,6 @@ def parse(book, events, fixtures, teams, now):
     league_names = leagues()[book]
     new = sorted(set(index) - set(league_names.values()))
     for e in events:
-        source = hbt_sk.receipt(book, e) if strict else None
-        if strict and source is None:
-            continue
         try:
             start = hbt.utc(e["startTime"])
             changed, read = hbt.utc(e["updatedAt"]), hbt.utc(e.get("read_utc") or now.isoformat())
@@ -192,6 +189,10 @@ def parse(book, events, fixtures, teams, now):
             unknown.append(f"{BOOKS[book]}: {' – '.join(names)} ({league})")
             continue
         joined[fixture["event_id"]] += 1
+        # A conflicting second event still makes this fixture ambiguous.
+        source = hbt_sk.receipt(book, e) if strict else None
+        if strict and source is None:
+            continue
         found = snapshot(e)
         if fixture.get("turned") and "1x2" in found:
             found["1x2"] = dict(found["1x2"], home=found["1x2"]["away"], away=found["1x2"]["home"])
@@ -229,6 +230,8 @@ def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(t
                 return events, spent, f"{BOOKS[book]}: {f'HTTP {code}' if code else type(error).__name__}"
             again = True
             continue
+        if hbt_sk.enabled() and not hbt_sk.country_agrees(body):
+            return [], spent, f"{BOOKS[book]}: inconsistent bookmaker country"
         read = clock().isoformat()
         events += [dict(e, read_utc=read) for e in found if isinstance(e, dict)]
         if type(more) is not bool:

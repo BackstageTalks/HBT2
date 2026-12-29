@@ -52,17 +52,24 @@ def day_of(when):
 def books(e, quotes, as_of):
     """Newest valid board of every bookmaker, usable at as_of."""
     newest = {}
+    strict = hbt_sk.enabled()
     for q in quotes:
         if not isinstance(q, dict) or q.get("event_id") != e["event_id"]:
             continue
-        if hbt_sk.enabled() and not hbt_sk.verified(q):
+        # A cached receipt must still be internally consistent after switching back.
+        has_receipt = "sk_source" in q
+        if (strict or has_receipt) and not hbt_sk.verified(q):
             continue
         board, _ = hbt.validated_quotes(e, q, as_of)
         if board:
             seen = hbt.utc(q["observed_utc"])
-            if q["bookmaker"] not in newest or seen > newest[q["bookmaker"]][0]:
-                newest[q["bookmaker"]] = (seen, board)
-    return {name: board for name, (_, board) in newest.items()}
+            name = key = q["bookmaker"]
+            # Cached SK receipts can outlive a rollback. One endpoint still gets one vote.
+            if not strict and has_receipt:
+                key = hbt_sk.LEGACY_NAMES[q["sk_source"]["endpoint"]]
+            if key not in newest or seen > newest[key][0]:
+                newest[key] = (seen, name, board)
+    return {name: board for _, name, board in newest.values()}
 
 
 def no_vig(prices):
