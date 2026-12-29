@@ -34,6 +34,7 @@ jobs:
         id: result
         env:
           HBT_RUNTIME_CONFIG: .private/config.json
+          HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}
           HBT_SK_ONLY_ENABLED: ${{ vars.HBT_SK_ONLY_ENABLED }}
         run: |
           code=0
