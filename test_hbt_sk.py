@@ -70,12 +70,23 @@ class StrictSK(unittest.TestCase):
                     self.assertEqual(hbt_pulse.parse("nike-sk", [event], [self.fx], TEAMS, NOON)[0], [])
 
     def test_foreign_page_discards_earlier_pages_without_an_extra_request(self):
-        pages = [dict(events=[game()], hasNextPage=True),
-                 dict(events=[], hasNextPage=False, bookmaker_country="CZ")]
-        with mock.patch.object(hbt_pulse, "ask", side_effect=pages) as ask:
-            events, spent, problem = hbt_pulse.board("nike-sk", "synthetic", pause=lambda _: None)
-        self.assertEqual((events, spent, ask.call_count), ([], 2, 2))
-        self.assertTrue(problem)
+        for last in (dict(events=[], hasNextPage=False, bookmaker_country="CZ"),
+                     dict(bookmakerCountry="CZ"), dict(events="bad", market_country="CZ")):
+            pages = [dict(events=[game()], hasNextPage=True), last]
+            with self.subTest(page=last), mock.patch.object(hbt_pulse, "ask", side_effect=pages) as ask:
+                events, spent, problem = hbt_pulse.board("nike-sk", "synthetic", pause=lambda _: None)
+                self.assertEqual((events, spent, ask.call_count), ([], 2, 2))
+                self.assertTrue(problem)
+
+    def test_bad_outcome_drops_only_that_market(self):
+        for outcome in ([], {}, None):
+            with self.subTest(outcome=outcome):
+                event = game()
+                event["markets"][0]["selections"][0]["canonicalOutcome"] = outcome
+                rows, _ = hbt_pulse.parse("nike-sk", [event], [self.fx], TEAMS, NOON)
+                self.assertEqual(len(rows), 1)
+                self.assertNotIn("1x2", rows[0])
+                self.assertIn("total", rows[0])
 
     def test_both_markets_require_native_proof(self):
         e = hbt.event(self.fx)

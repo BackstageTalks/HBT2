@@ -115,8 +115,10 @@ def prices(market, sides):
     """All sides of one open market with a usable price, or None."""
     out = {}
     for s in market.get("selections") or []:
+        if not on(s):
+            return None
         side = s.get("canonicalOutcome")
-        if not on(s) or side not in sides or side in out or not hbt.positive_decimal(s.get("odds")):
+        if not isinstance(side, str) or side not in sides or side in out or not hbt.positive_decimal(s.get("odds")):
             return None
         out[side] = float(s["odds"])
     return {name: out[side] for side, name in sides.items()} if set(out) == set(sides) else None
@@ -221,6 +223,9 @@ def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(t
         spent += 1
         try:
             body = ask(book, page, key, opener)
+            # A conflicting page invalidates the source, even if its events are malformed.
+            if hbt_sk.enabled() and isinstance(body, dict) and not hbt_sk.country_agrees(body):
+                return [], spent, f"{BOOKS[book]}: inconsistent bookmaker country"
             found, more = body["events"], body.get("hasNextPage")
             if not isinstance(found, list):
                 raise ValueError
@@ -230,8 +235,6 @@ def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(t
                 return events, spent, f"{BOOKS[book]}: {f'HTTP {code}' if code else type(error).__name__}"
             again = True
             continue
-        if hbt_sk.enabled() and not hbt_sk.country_agrees(body):
-            return [], spent, f"{BOOKS[book]}: inconsistent bookmaker country"
         read = clock().isoformat()
         events += [dict(e, read_utc=read) for e in found if isinstance(e, dict)]
         if type(more) is not bool:
