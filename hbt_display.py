@@ -1,4 +1,4 @@
-"""The board for BlinQ #handball: names, picks and results. No model data, no prices of single bookmakers.
+"""The board for BlinQ #handball: names, picks and results. No model data; of the prices only the issued one with its bookmaker.
 
 python -m hbt_display --state state            prints the board
 python -m hbt_display --state state --publish  sends it with the GitHub identity of display.yml on main
@@ -18,6 +18,8 @@ from hbt_pulse import NoRedirect
 URL = "https://agreeable-sky-011a7fe10.7.azurestaticapps.net/api/v1/handball-board"
 AUDIENCE = "blinq-hbt-board-v1"
 CARDS = {"TOP": "daily", "GOALS": "goals"}      # TOP and U/O
+# Ledger names to the names of the web (tt_board.BOOKS); an unknown one stays off the page.
+BOOKS = {"Niké": "Niké SK", "Niké SK": "Niké SK", "Fortuna": "Fortuna SK", "Fortuna SK": "Fortuna SK", "Tipsport": "Tipsport"}
 SIDE = {"home": 0, "away": 1, "over": 0, "under": 1}
 
 
@@ -50,6 +52,8 @@ def row(p, rank, first, teams):
            "observed": p["issued_utc"], "score": p.get("score") if p.get("result") in ("win", "loss") else None}
     if p["section"] == "GOALS":
         out["line"] = p["line"]
+    if BOOKS.get(p.get("bookmaker")):
+        out["book"] = BOOKS[p["bookmaker"]]
     if p["issued_utc"] != first:
         out["added"] = True
     if p.get("result") == "void":

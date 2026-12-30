@@ -295,5 +295,14 @@ class Daily(unittest.TestCase):
                          [(.8, False, True, None), (.71, False, False, None), (.95, True, False, None)])
 
 
+    def test_the_page_gets_the_bookmaker_of_the_issued_price(self):
+        base = dict(section="TOP", league="demo", home_team_id="a", away_team_id="b", side="home", odds=1.4, rank=.7, probability=.7,
+                    start_utc=START.isoformat(), issued_utc=NOON.isoformat())
+        names = ["Niké", "Fortuna", "Tipsport", "Fortuna SK", "Other", None]
+        picks = [dict(base, event_id=str(n), **({"bookmaker": b} if b else {})) for n, b in enumerate(names)]
+        got = hbt_display.board({"picks": picks}, {"a": {"name": "A"}, "b": {"name": "B"}}, NOON)["cards"]["daily"][str(DAY.date())]
+        self.assertEqual([r.get("book") for r in got], ["Niké SK", "Fortuna SK", "Tipsport", "Fortuna SK", None, None])
+
+
 if __name__ == "__main__":
     unittest.main()
