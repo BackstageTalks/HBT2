@@ -69,7 +69,7 @@ jobs:
           HBT_EXT_RESEARCH: ${{ vars.HBT_EXT_RESEARCH }}
           DATA_REPO: ${{ vars.DATA_REPO }}
           SPORT_DATA_TOKEN: ${{ inputs.mode == 'harvest' && secrets.SPORT_DATA_TOKEN || '' }}
-          HBT_EXT_SELECTED_KEY: ${{ (inputs.source == 'apisports' && secrets.HBT_APISPORTS_KEY) || (inputs.source == 'broadage' && secrets.HBT_BROADAGE_KEY) || '' }}
+          HBT_EXT_SELECTED_KEY: ${{ (inputs.source == 'apisports' && secrets.DBAPI) || (inputs.source == 'broadage' && secrets.BRO) || '' }}
           HBT_EXT_SOURCE: ${{ inputs.source }}
           HBT_EXT_MODE: ${{ inputs.mode }}
           HBT_EXT_DATE: ${{ inputs.requested_date }}
