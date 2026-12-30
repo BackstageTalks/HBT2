@@ -66,6 +66,24 @@ class Feed(unittest.TestCase):
         self.assertEqual(([u[1].get("date") for u in fake.urls], report["requests"], report["problem"]), (["2026-12-23"], 1, None))
         self.assertEqual(f.read(self.root / "de-2hbl-2026.csv")["5"]["score"], "33-30")
 
+    def test_evening_goes_on_where_the_last_run_ended(self):
+        self.run_feed(Fake())
+        class Long(Fake):       # 450 matches of the day, ours is on the first page
+            def open(self, request, timeout):
+                answer = super().open(request, timeout)
+                rows = json.loads(answer.read())["data"] if self.urls[-1][1]["offset"] == "0" else [dict(match(9), league={"id": 9999})]
+                answer = io.BytesIO(json.dumps({"data": rows, "pagination": {"totalCount": 450}}).encode())
+                answer.headers = {"x-ratelimit-requests-remaining": "80"}
+                return answer
+        offsets = []
+        for _ in range(3):
+            fake = Long()
+            self.assertIsNone(f.run(self.root, "secret", NOW, 4, opener=fake, pause=lambda s: None, days=[NOW.date()])["problem"])
+            self.assertEqual(f.read(self.root / "de-2hbl-2026.csv")["5"]["score"], "33-30")
+            offsets.append([u[1]["offset"] for u in fake.urls])
+        self.assertEqual(offsets, [["0", "100", "200", "300"], ["400"], ["0", "100", "200", "300"]])
+        self.assertIn("were not read", f.run(self.root, "secret", NOW, 0, opener=Fake(), pause=lambda s: None)["problem"])    # the daily run still says it
+
     def test_stops_near_the_daily_limit_and_hides_the_key(self):
         self.assertEqual(self.run_feed(Fake(left=7), calls=50)["requests"], 2)
         report = self.run_feed(Fake(fail=403), calls=50)

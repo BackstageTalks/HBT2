@@ -45,7 +45,8 @@ def evening(state, now, opener=None, clock=None):
         key = os.environ.get("RAPIDAPI_KEY", "").strip()
         days = sorted({hbt.utc(p["start_utc"]).date() for p in feed})
         problem = hbt_feed.run(state / "feed", key, now, EVENING_CALLS, opener=opener, days=days)["problem"] if key else "feed: no RAPIDAPI_KEY"
-    report = run(state, now, update=len(feed) < len(due), clock=clock)
+    pages = {p["league"] for p in due} & OFFICIAL
+    report = run(state, now, update=bool(pages), clock=clock, only=pages)
     return dict(report, feed_problem=problem)
 
 
@@ -53,8 +54,8 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def refresh(state, target):
-    """Refresh only the five official sites in a temporary state; never call the paid feed."""
+def refresh(state, target, only=()):
+    """Refresh only the five official sites (or some of them) in a temporary state; never call the paid feed."""
     require_private_config()
     scores = target / "scores.csv"
     fixtures = target / "fixtures.json"
@@ -64,7 +65,7 @@ def refresh(state, target):
     for key in ("SPORT_DATA_TOKEN", "PULSE_HBTBT", "RAPIDAPI_KEY"):
         env.pop(key, None)
     proc = subprocess.run([sys.executable, "-m", "hdb_update", "--scores", str(scores), "--teams",
-                           str(private_path("teams.json")), "--fixtures", str(fixtures)],
+                           str(private_path("teams.json")), "--fixtures", str(fixtures), *(x for league in sorted(only) for x in ("--only", league))],
                           env=env, capture_output=True, text=True, timeout=900)
     if proc.returncode not in (0, 1):
         raise ValueError("official result refresh crashed")
@@ -76,7 +77,7 @@ def refresh(state, target):
     return scores, report
 
 
-def run(state, now, update=True, clock=None):
+def run(state, now, update=True, clock=None, only=()):
     """Only final results can affect the ledger. Missing/cancelled events stay pending in this mode."""
     before = hbt.scores(state / "scores.csv")
     ledger = load(state / "ledger.json")
@@ -87,7 +88,7 @@ def run(state, now, update=True, clock=None):
         raise ValueError("invalid stored prices")
     with tempfile.TemporaryDirectory() as folder:
         if update:
-            scores, source = refresh(state, Path(folder))
+            scores, source = refresh(state, Path(folder), only)
             rows = hbt.scores(scores)
         else:
             scores, source, rows = None, {"failed": [], "problems": []}, before
@@ -113,7 +114,7 @@ def run(state, now, update=True, clock=None):
                 if {x:v for x,v in old.items() if x not in frozen} != {x:v for x,v in new.items() if x not in frozen}:
                     raise ValueError("results-only run changed an issued field")
         newly = {k:sum("result" not in a and "result" in b for a,b in zip(ledger[k], settled[k])) for k in ("picks", "forecasts")}
-        report = {"run_utc":now.isoformat(), "mode":"settlement_only", "newly_settled":newly,
+        report = {"run_utc":now.isoformat(), "mode":"settlement_only", "newly_settled":newly, "changed":settled != ledger,
                   "official_failures":source["failed"], "official_problems":source["problems"], **stats}
         # No fixture, fee-counter, feed, team or quote file is written. Stage result files only.
         if scores and scores.read_bytes() != (state / "scores.csv").read_bytes():
@@ -136,11 +137,10 @@ def main():
     clock = lambda: datetime.now(timezone.utc)
     if args.evening:
         report = evening(args.state, clock(), clock=clock)
-        new = sum(report["newly_settled"].values()) if report else 0
         problem = bool(report and report["feed_problem"])       # a match still being played is no problem; the daily run reports the rest
         if report and os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-                out.write("looked=true\n" + ("new=true\n" if new else ""))
+                out.write("looked=true\n" + ("new=true\n" if report["changed"] else ""))       # a corrected result too
         return 2 if problem else 0
     report = run(args.state, clock(), clock=clock)
     problem = bool(report["official_failures"] or report["official_problems"] or report["late"])
