@@ -38,7 +38,7 @@ jobs:
           HBT_RUNTIME_CONFIG: .private/config.json
           HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}
           HBT_SK_ONLY_ENABLED: ${{ vars.HBT_SK_ONLY_ENABLED }}
-          PULSE_PRO: ${{ vars.HBT_ODDS != 'off' && secrets.PULSE_PRO || '' }}
+          PULSE_HBTBT: ${{ vars.HBT_ODDS != 'off' && secrets.PULSE_HBTBT || '' }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           ODDS: ${{ vars.HBT_ODDS }}
         run: |

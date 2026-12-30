@@ -76,7 +76,7 @@ class ResultsOnly(unittest.TestCase):
         private=self.root/"private";private.mkdir()
         config=private/"config.json"; config.write_text("{}")
         (private/"teams.json").write_text("{}")
-        keys={"HBT_RUNTIME_CONFIG":str(config),"SPORT_DATA_TOKEN":"synthetic-only","PULSE_PRO":"synthetic-only","RAPIDAPI_KEY":"synthetic-only"}
+        keys={"HBT_RUNTIME_CONFIG":str(config),"SPORT_DATA_TOKEN":"synthetic-only","PULSE_HBTBT":"synthetic-only","RAPIDAPI_KEY":"synthetic-only"}
         def fake(cmd,**kwargs):
             self.assertEqual(cmd[1:3],["-m","hdb_update"])
             self.assertEqual(Path(cmd[cmd.index("--teams")+1]),private/"teams.json")
