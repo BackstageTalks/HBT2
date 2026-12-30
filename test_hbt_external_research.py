@@ -243,8 +243,8 @@ class TransportTest(unittest.TestCase):
         self.assertIn("workflow_dispatch:",workflow)
         self.assertNotIn("pull_request:",workflow);self.assertNotIn("schedule:",workflow)
         self.assertIn("vars.HBT_EXT_RESEARCH == 'on'",workflow)
-        self.assertEqual(workflow.count("secrets.HBT_APISPORTS_KEY"),1)
-        self.assertEqual(workflow.count("secrets.HBT_BROADAGE_KEY"),1)
+        self.assertEqual(workflow.count("secrets.DBAPI"),1)
+        self.assertEqual(workflow.count("secrets.BRO"),1)
         self.assertNotIn("secrets.ASH_",workflow);self.assertNotIn("secrets.PULSE_PRO",workflow)
 
 
