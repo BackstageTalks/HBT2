@@ -228,6 +228,12 @@ def commit_and_push(mode):
         if not (STATE / "settlement-report.json").is_file():
             raise ValueError("settlement report missing")
         git(STATE, "add", "--", *sorted(allowed))
+    elif mode == "details":     # research only: nothing the model or the web reads
+        validate_state()
+        folder = "research/rapid-details-v1"
+        if any(not name.startswith(folder + "/") for name in git(STATE, "diff", "--cached", "--name-only").decode().splitlines()):
+            raise ValueError("unexpected staged research changes")
+        git(STATE, "add", "--", folder)
     elif mode == "crash":
         paths = [name for name in ("usage.json", "feed") if (STATE / name).exists()]
         if paths:
@@ -236,13 +242,13 @@ def commit_and_push(mode):
         validate_state()
         git(STATE, "add", "-A")
     if git(STATE, "diff", "--cached", "--name-only"):
-        message = "Reserve price requests" if mode == "reserve" else ("Results-only settlement " if mode == "settle" else "Daily run ") + datetime.now(timezone.utc).isoformat()
+        message = "Reserve price requests" if mode == "reserve" else ("Results-only settlement " if mode == "settle" else "Match details " if mode == "details" else "Daily run ") + datetime.now(timezone.utc).isoformat()
         git(STATE, "commit", "-qm", message)
     push = lambda: git(STATE, "push", "-q", "origin", "HEAD:refs/heads/" + BRANCH, authenticated=True)
     try:
         push()
     except subprocess.CalledProcessError:
-        if mode == "reserve":
+        if mode in ("reserve", "details"):      # a claim that was not stored allows no request
             raise
         time.sleep(5)
         push()
@@ -250,7 +256,7 @@ def commit_and_push(mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("pull", "display", "reserve", "save", "crash", "settle"))
+    parser.add_argument("command", choices=("pull", "display", "reserve", "save", "crash", "settle", "details"))
     args = parser.parse_args()
     try:
         if args.command in ("pull", "display"):

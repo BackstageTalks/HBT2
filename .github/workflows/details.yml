@@ -1,0 +1,57 @@
+name: HBT match details
+# Once a night. Free match statistics for research, private data only: no model, offer or web change. Off: variable HBT_DETAILS=off.
+on:
+  schedule:
+    - cron: '37 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hbt-state
+  cancel-in-progress: false
+jobs:
+  details:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_DETAILS != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline tests
+        run: |
+          python3 -m unittest -q >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Read private state and pinned static inputs
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m sport_state pull
+      - name: Reserve the day
+        id: claim
+        run: python3 -m hbt_details claim --state state
+      - name: Store the reservation before any request
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m sport_state details
+      - name: Read match statistics
+        id: read
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          HB_DETAIL_KEY: ${{ secrets.RAPIDAPI_KEY }}
+        run: |
+          code=0
+          python3 -m hbt_details collect --state state >/dev/null 2>&1 || code=$?
+          echo "status=$code time=$(date -u +%FT%TZ)"
+          if [ "$code" != 0 ]; then echo problem=true >> "$GITHUB_OUTPUT"; fi
+      - name: Save private statistics
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m sport_state details
+      - name: Report a problem
+        if: steps.read.outputs.problem == 'true'
+        run: echo status=problem && exit 1
