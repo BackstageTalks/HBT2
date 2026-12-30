@@ -39,6 +39,10 @@ jobs:
           HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}
           HBT_SK_ONLY_ENABLED: ${{ vars.HBT_SK_ONLY_ENABLED }}
           PULSE_PRO: ${{ vars.HBT_ODDS != 'off' && secrets.PULSE_PRO || '' }}
+          HBT_PULSE_FREE_KEYS: ${{ vars.HBT_PULSE_FREE_KEYS }}
+          PULSE_HBT_NIKE: ${{ vars.HBT_ODDS != 'off' && secrets.PULSE_HBT_NIKE || '' }}
+          PULSE_HBT_TIPSPORT: ${{ vars.HBT_ODDS != 'off' && secrets.PULSE_HBT_TIPSPORT || '' }}
+          PULSE_HBT_FORTUNA: ${{ vars.HBT_ODDS != 'off' && secrets.PULSE_HBT_FORTUNA || '' }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           ODDS: ${{ vars.HBT_ODDS }}
         run: |

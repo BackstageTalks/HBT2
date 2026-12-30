@@ -8,6 +8,7 @@ first request; the ordinary usage ledger remains separate from research receipts
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from copy import deepcopy
 import gzip
 import json
 import os
@@ -32,6 +33,9 @@ def leagues():
     return json.loads(private_path("names.json").read_text(encoding="utf-8"))["leagues"]
 PAGES, GAP, CALLS_A_DAY = 12, 125, DAILY_CAP
 RUN = len(BOOKS) * (PAGES + 1)      # one retry per bookmaker
+FREE_FLAG = "HBT_PULSE_FREE_KEYS"
+FREE_MONTH_CAP = 500
+FREE_SLOTS = {"nike-sk": "PULSE_HBT_NIKE", "tipsport": "PULSE_HBT_TIPSPORT", "fortuna-sk": "PULSE_HBT_FORTUNA"}
 NATIONS = "wc-men"      # hbt_nations.py; its source does not know the hour of a match, see retime()
 NEAR = timedelta(minutes=45)       # maximum allowed time difference
 WOMEN_LEAGUE = re.compile(r"women|žen|ladies|femeni|femini|\bŽ$", re.I)
@@ -214,12 +218,17 @@ def ask(book, page, key, opener=None):
     return json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
 
 
-def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(timezone.utc)):
+def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(timezone.utc),
+          *, max_attempts=None, period=None):
     """Every page of one bookmaker: events, requests spent, and what went wrong."""
     events, spent, page, again = [], 0, 1, False
     while page <= PAGES:
         if spent:
             pause(GAP)
+        if max_attempts is not None and spent >= max_attempts:
+            return events, spent, f"{BOOKS[book]}: month_cap"
+        if period is not None and clock().astimezone(timezone.utc).strftime("%Y-%m") != period:
+            return events, spent, f"{BOOKS[book]}: period_changed"
         spent += 1
         try:
             body = ask(book, page, key, opener)
@@ -231,7 +240,7 @@ def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(t
                 raise ValueError
         except Exception as error:      # the text of an error may hold the request, so only its kind is kept
             code = error.code if isinstance(error, HTTPError) else None
-            if again or (code is not None and code != 429 and code < 500):
+            if again or (code == 429 and period is not None) or (code is not None and code != 429 and code < 500):
                 return events, spent, f"{BOOKS[book]}: {f'HTTP {code}' if code else type(error).__name__}"
             again = True
             continue
@@ -257,7 +266,13 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
     Returns quotes, usage, notes (need a look) and info (normal: a missing bookmaker, a match we do not know)."""
     clock = (lambda: now) if now else (lambda: datetime.now(timezone.utc))
     today = str(day_of(clock()))
+    # Preserve the dedicated monthly counters even across legacy mode and day rollover.
+    prior = usage
+    if os.environ.get(FREE_FLAG) == "on" and usage.get("day") == today and type(usage.get("calls")) is not int:
+        return [], usage, ["prices: invalid daily counter, no request sent"], []
     usage = dict(usage) if usage.get("day") == today and type(usage.get("calls")) is int else {"day": today, "calls": 0}
+    if "free_usage" in prior:
+        usage["free_usage"] = deepcopy(prior["free_usage"])
     if not wanted(fixtures, clock()):
         return [], usage, [], ["no match to come today, no request sent"]
     key = os.environ.get(KEY, "").strip()
@@ -266,6 +281,8 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
     except (ValueError, TypeError, OSError):
         return [], usage, ["prices: invalid research receipts, no request sent"], []
     active = tuple(b for b in BOOKS if not hbt_sk.enabled() or b in hbt_sk.BOOKS)
+    if os.environ.get(FREE_FLAG) == "on":
+        return collect_free(fixtures, teams, usage, save_usage, clock, opener, pause, active, research)
     reserve = len(active) * (PAGES + 1)
     if not key or not room(usage["calls"], research, reserve):
         return [], usage, [f"prices: {'no key ' + KEY if not key else 'daily limit'}, no request sent"], []
@@ -283,3 +300,63 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
         info += [f"{BOOKS[book]}: {len(events)} matches, {len(rows)} ours"] + ([problem] if problem else []) + [f"not joined: {x}" for x in unknown]
         failed += bool(problem)
     return quotes, usage, ["prices: no bookmaker answered well"] if failed == len(active) and not quotes else [], info
+
+
+def collect_free(fixtures, teams, usage, save_usage, clock, opener, pause, active, research):
+    """Dedicated opt-in slots. Reserve all potential attempts durably before any parallel read."""
+    month = clock().astimezone(timezone.utc).strftime("%Y-%m")
+    values = {slot: os.environ.get(slot, "").strip() for slot in (*FREE_SLOTS.values(), KEY)}
+    aliases = {slot for slot, value in values.items()
+               if value and sum(v == value for v in values.values()) > 1}
+    ledger = usage.get("free_usage", {})
+    if not isinstance(ledger, dict) or set(ledger) - set(FREE_SLOTS.values()):
+        return [], usage, ["prices: invalid free ledger, no request sent"], []
+    for periods in ledger.values():
+        if not isinstance(periods, dict) or any(
+                not isinstance(p, str) or not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", p)
+                or type(count) is not int or not 0 <= count <= FREE_MONTH_CAP
+                for p, count in periods.items()):
+            return [], usage, ["prices: invalid free counter, no request sent"], []
+    if not room(usage["calls"], research, 0):
+        return [], usage, ["prices: daily limit, no request sent"], []
+    info, reservations = [], {}
+    before = usage["calls"]
+    for book in active:
+        slot = FREE_SLOTS[book]
+        count = ledger.get(slot, {}).get(month, 0)
+        if slot in aliases:
+            info.append(f"{BOOKS[book]}: duplicate_key")
+            continue
+        if not values[slot]:
+            info.append(f"{BOOKS[book]}: missing_key")
+            continue
+        cap = min(PAGES + 1, FREE_MONTH_CAP - count,
+                  DAILY_CAP - before - research - sum(reservations.values()))
+        if cap <= 0:
+            info.append(f"{BOOKS[book]}: {'month_cap' if count == FREE_MONTH_CAP else 'daily_limit'}")
+            continue
+        reservations[book] = cap
+    if not reservations:
+        return [], usage, ["prices: no eligible dedicated key, no request sent"], info
+    usage["free_usage"] = ledger
+    usage["calls"] = before + sum(reservations.values())
+    for book, cap in reservations.items():
+        periods = ledger.setdefault(FREE_SLOTS[book], {})
+        periods[month] = periods.get(month, 0) + cap
+    save_usage(deepcopy(usage))  # durable reservation across process failure; no paid fallback
+    with ThreadPoolExecutor(len(reservations)) as pool:
+        answers = dict(zip(reservations, pool.map(
+            lambda b: board(b, values[FREE_SLOTS[b]], opener, pause, clock,
+                            max_attempts=reservations[b], period=month), reservations)))
+    # Only a completed board releases its unused reservation. Crash leaves full reservation spent.
+    usage["calls"] = before + sum(spent for _, spent, _ in answers.values())
+    for book, (_, spent, _) in answers.items():
+        ledger[FREE_SLOTS[book]][month] -= reservations[book] - spent
+    save_usage(deepcopy(usage))
+    quotes, failed, seen = [], 0, clock()
+    for book, (events, _, problem) in answers.items():
+        rows, unknown = parse(book, events, fixtures, teams, seen)
+        quotes += rows
+        info += [f"{BOOKS[book]}: {len(events)} matches, {len(rows)} ours"] + ([problem] if problem else []) + [f"not joined: {x}" for x in unknown]
+        failed += bool(problem)
+    return quotes, usage, ["prices: no bookmaker answered well"] if failed == len(reservations) and not quotes else [], info
