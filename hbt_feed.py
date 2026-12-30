@@ -183,16 +183,15 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep, days=
         ours = {v: k for k, v in state["ids"].items()}
         for day in (now.date(), now.date() - timedelta(days=1)) if days is None else ():
             report.append(f"{day}: {keep(day, pages('/matches', date=str(day)))} matches of our leagues")
-        for day in days or ():      # a long list goes on in the next run where this one ended
-            later = state.setdefault("evening", {})
-
+        if days:        # a long list goes on in the next run where this one ended, every day for itself
+            later = state["evening"] = {k: v for k, v in state.get("evening", {}).items() if k in map(str, days)}
+        for day in days or ():
             def page(matches, offset):
                 keep(day, matches)
-                later.clear()
                 later[str(day)] = offset
 
             pages("/matches", start=later.get(str(day), 0), each=page, date=str(day))
-            later.clear()
+            later.pop(str(day), None)
         today = True
         for season in range(current, current - back - 1, -1) if days is None else ():
             for _, _, league in LEAGUES:

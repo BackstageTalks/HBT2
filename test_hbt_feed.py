@@ -82,6 +82,12 @@ class Feed(unittest.TestCase):
             self.assertEqual(f.read(self.root / "de-2hbl-2026.csv")["5"]["score"], "33-30")
             offsets.append([u[1]["offset"] for u in fake.urls])
         self.assertEqual(offsets, [["0", "100", "200", "300"], ["400"], ["0", "100", "200", "300"]])
+        both, asked = [NOW.date() - timedelta(days=1), NOW.date()], set()
+        for _ in range(6):
+            fake = Long()
+            f.run(self.root, "secret", NOW, 4, opener=fake, pause=lambda s: None, days=both)
+            asked |= {(u[1]["date"], u[1]["offset"]) for u in fake.urls}
+        self.assertEqual(len(asked), 10)        # after midnight every page of both days gets its turn
         self.assertIn("were not read", f.run(self.root, "secret", NOW, 0, opener=Fake(), pause=lambda s: None)["problem"])    # the daily run still says it
 
     def test_stops_near_the_daily_limit_and_hides_the_key(self):
