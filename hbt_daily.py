@@ -98,6 +98,13 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
               "proven": hbt_offer.proven(settled), "notes": notes, "look": look, "info": info,
               **{k: settled[k] for k in ("sections", "priced_matches", "log_loss", "goals_log_loss")}}
     save(state / "report.json", report)
+    if os.environ.get("HBT_SHADOW") == "on":
+        try:
+            import hbt_top_shadow
+            hbt_top_shadow.record(state, rows, fixtures, fresh, now, ledger, settlement, quotes, off)
+        except Exception:
+            # An optional experiment must never affect publication or expose inputs.
+            print("Private TOP research unavailable", file=sys.stderr)
     return report
 
 
