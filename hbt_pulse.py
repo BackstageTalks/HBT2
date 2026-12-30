@@ -31,6 +31,7 @@ BOOKS = {"nike-sk": "Niké", "tipsport": "Tipsport", "fortuna-sk": "Fortuna"}
 def leagues():
     return json.loads(private_path("names.json").read_text(encoding="utf-8"))["leagues"]
 PAGES, GAP, CALLS_A_DAY = 4, 125, DAILY_CAP
+LONGEST = timedelta(minutes=30)     # no run takes longer, so none crosses into the next UTC month
 MONTH = 500      # the whole plan of this key; owner decision of 30 December 2026
 RUN = len(BOOKS) * (PAGES + 1)      # one retry per bookmaker
 NATIONS = "wc-men"      # hbt_nations.py; its source does not know the hour of a match, see retime()
@@ -264,7 +265,8 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
     Returns quotes, usage, notes (need a look) and info (normal: a missing bookmaker, a match we do not know)."""
     clock = (lambda: now) if now else (lambda: datetime.now(timezone.utc))
     today = str(day_of(clock()))
-    month = today[:7]
+    utc = clock().astimezone(timezone.utc)      # the provider counts calendar months in UTC
+    month = f"{utc:%Y-%m}"
     spent = usage.get("month_calls", 0) if usage.get("month") == month else 0
     usage = {"day": today, "calls": usage["calls"] if usage.get("day") == today and type(usage.get("calls")) is int else 0,
              "month": month, "month_calls": spent}
@@ -281,7 +283,9 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
         return [], usage, [f"prices: {'no key ' + KEY if not key else 'daily limit'}, no request sent"], []
     if type(spent) is not int or spent < 0 or spent + reserve > MONTH:
         return [], usage, ["prices: monthly limit, no request sent"], []
-    if spent >= pace(day_of(clock())):
+    if f"{utc + LONGEST:%Y-%m}" != month:
+        return [], usage, [], ["prices: the UTC month ends within minutes, no request sent"]
+    if spent >= pace(utc.date()):
         return [], usage, [], ["prices: the share of the month for today is used, no request sent"]
     before = usage["calls"]
     usage.update(calls=before + reserve, month_calls=spent + reserve)

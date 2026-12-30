@@ -68,7 +68,7 @@ be added to the existing private state branch. No old rows are replaced.
 
 ## Pulse prices
 
-Handball reads Niké, Tipsport and Fortuna with its own key `PULSE_HBTBT`: 500 requests a month, counted in
+Handball reads Niké, Tipsport and Fortuna with its own key `PULSE_HBTBT`: 500 requests a UTC month, counted in
 `usage.json` with every reservation and retry. A run reads at most four pages per bookmaker and starts only while
 the month is not ahead of its pace, so busy days cannot empty it early. `PULSE_PRO` belongs to tennis.
 

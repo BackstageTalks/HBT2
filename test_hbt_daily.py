@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import io
 import json
 import os
@@ -154,6 +154,19 @@ class Prices(unittest.TestCase):
             quotes, _, notes, info = self.collect(usage={"month": month, "month_calls": spent}, nike_sk=[[game()]])
             self.assertEqual((quotes, self.fake.urls), ([], []), spent)
             self.assertIn(word, str((notes, info)))
+
+    def test_the_month_is_the_utc_month_of_the_provider(self):
+        late = datetime(2027, 1, 31, 23, 10, tzinfo=timezone.utc)      # already 1 February in Bratislava
+        fx = [dict(self.fx[0], start_utc=z(datetime(2027, 2, 1, 18, tzinfo=timezone.utc)))]
+        used = {"month": "2027-01", "month_calls": 500}
+        _, usage, notes, _ = self.collect(usage=used, now=late, fixtures=fx, nike_sk=[[game()]])
+        self.assertEqual((self.fake.urls, usage["month"], usage["month_calls"]), ([], "2027-01", 500))
+        self.assertIn("monthly limit", str(notes))
+        _, _, _, info = self.collect(usage=dict(used, month_calls=10), now=late + timedelta(minutes=25), fixtures=fx, nike_sk=[[game()]])
+        self.assertEqual(self.fake.urls, [])
+        self.assertIn("month ends", str(info))
+        _, usage, _, _ = self.collect(usage=used, now=late + timedelta(hours=1), fixtures=fx, nike_sk=[[game()]])
+        self.assertEqual((len(self.fake.urls), usage["month"], usage["month_calls"]), (3, "2027-02", 3))
 
     def test_other_match_is_reported_not_guessed(self):
         quotes, _, _, info = self.collect(nike_sk=[[game("AC Starvale", "HC Dreamridge")]])
