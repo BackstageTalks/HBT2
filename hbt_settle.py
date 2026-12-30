@@ -33,7 +33,7 @@ def refresh(state, target):
     shutil.copyfile(state / "scores.csv", scores)
     shutil.copyfile(state / "fixtures.json", fixtures)
     env = dict(os.environ)
-    for key in ("SPORT_DATA_TOKEN", "PULSE_PRO", "RAPIDAPI_KEY"):
+    for key in ("SPORT_DATA_TOKEN", "PULSE_HBTBT", "RAPIDAPI_KEY"):
         env.pop(key, None)
     proc = subprocess.run([sys.executable, "-m", "hdb_update", "--scores", str(scores), "--teams",
                            str(private_path("teams.json")), "--fixtures", str(fixtures)],

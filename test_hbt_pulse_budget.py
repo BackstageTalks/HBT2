@@ -47,11 +47,11 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(b.research_reserved(d,DAY),2)
             self.assertEqual(base.read_bytes(),original)
             self.assertTrue(b.room(119,2,39));self.assertFalse(b.room(120,2,39))
-            out,saved,count=self.run_ordinary(d,120)
-            self.assertEqual((out[1]["calls"],saved,count),(120,[],0))
-            out,saved,count=self.run_ordinary(d,119)
+            out,saved,count=self.run_ordinary(d,144)
+            self.assertEqual((out[1]["calls"],saved,count),(144,[],0))
+            out,saved,count=self.run_ordinary(d,143)
             self.assertEqual(count,3)
-            self.assertEqual([x["calls"] for x in saved],[158,122])
+            self.assertEqual([x["calls"] for x in saved],[158,146])
             self.assertEqual(b.research_reserved(d,DAY),2)
             self.assertEqual(saved[0]["calls"]+2,160)
 
@@ -97,7 +97,7 @@ class BudgetTests(unittest.TestCase):
 
     def run_ordinary(self,state,ordinary):
         reservations=[];usage={"day":DAY,"calls":ordinary}
-        with patch.dict("os.environ",{"PULSE_PRO":"synthetic-only"}),patch.object(hbt_pulse,"wanted",return_value=True),\
+        with patch.dict("os.environ",{hbt_pulse.KEY:"synthetic-only"}),patch.object(hbt_pulse,"wanted",return_value=True),\
                 patch.object(hbt_pulse,"board",return_value=([],1,None)) as board,patch.object(hbt_pulse,"parse",return_value=([],[])):
             out=hbt_pulse.collect([],{},usage,lambda u:reservations.append(dict(u)),NOW,None,lambda _:None,
                                   lambda day:b.research_reserved(state,day))
@@ -105,19 +105,19 @@ class BudgetTests(unittest.TestCase):
 
     def test_ordinary_stops_if_research_receipt_consumes_headroom(self):
         with tempfile.TemporaryDirectory() as d:
-            # Without the research receipt this would reserve 39 more and fit.
+            # Without the research receipt this would reserve 15 more and fit.
             receipt(d)
-            out,saved,count=self.run_ordinary(d,121)
-            self.assertEqual((out[1]["calls"],saved,count),(121,[],0))
+            out,saved,count=self.run_ordinary(d,145)
+            self.assertEqual((out[1]["calls"],saved,count),(145,[],0))
             self.assertIn("daily limit",str(out[2]))
 
     def test_ordinary_exact_cap_and_original_usage_ledger_preserved(self):
         with tempfile.TemporaryDirectory() as d:
             receipt(d)
-            out,saved,count=self.run_ordinary(d,120)
+            out,saved,count=self.run_ordinary(d,144)
             self.assertEqual(count,3)
-            self.assertEqual([x["calls"] for x in saved],[159,123])
-            self.assertEqual(out[1]["calls"],123)
+            self.assertEqual([x["calls"] for x in saved],[159,147])
+            self.assertEqual(out[1]["calls"],147)
             self.assertEqual(b.research_reserved(d,DAY),1)
             self.assertEqual(saved[0]["calls"]+1,160)
 

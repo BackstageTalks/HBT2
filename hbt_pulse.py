@@ -2,7 +2,7 @@
 
 Only these prices make a pick. The assigned HBT Pulse key is used only for handball. GAP retains the conservative
 existing request pace. A run asks only on a day with a match still to come, at most PAGES pages per bookmaker and
-CALLS_A_DAY including this key's durable private research receipts. The whole ordinary run is reserved before its
+CALLS_A_DAY including this key's durable private research receipts and never more than MONTH of a calendar month. The whole ordinary run is reserved before its
 first request; the ordinary usage ledger remains separate from research receipts. The key is never printed.
 """
 from collections import Counter
@@ -24,13 +24,15 @@ from hbt_pulse_budget import DAILY_CAP, room
 from hbt_offer import day_of
 from hbt_runtime import private_path
 
-HOST, KEY = "https://api.pulsescore.net/api", "PULSE_PRO"
+HOST, KEY = "https://api.pulsescore.net/api", "PULSE_HBTBT"
 BOOKS = {"nike-sk": "Niké", "tipsport": "Tipsport", "fortuna-sk": "Fortuna"}
 # names.json: the bookmakers' names of leagues and teams, each proved by results with the same day and score.
 # Tipsport keeps men and women under one league name; there "Ž" is added to the league of a women's match.
 def leagues():
     return json.loads(private_path("names.json").read_text(encoding="utf-8"))["leagues"]
-PAGES, GAP, CALLS_A_DAY = 12, 125, DAILY_CAP
+PAGES, GAP, CALLS_A_DAY = 4, 125, DAILY_CAP
+LONGEST = timedelta(minutes=30)     # no run takes longer, so none crosses into the next UTC month
+MONTH = 500      # the whole plan of this key; owner decision of 30 December 2026
 RUN = len(BOOKS) * (PAGES + 1)      # one retry per bookmaker
 NATIONS = "wc-men"      # hbt_nations.py; its source does not know the hour of a match, see retime()
 NEAR = timedelta(minutes=45)       # maximum allowed time difference
@@ -247,17 +249,27 @@ def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(t
     return events, spent, f"{BOOKS[book]}: more than {PAGES} pages"
 
 
+def pace(day):
+    """How much of the month may be gone when a run of this day starts. Busy days must not empty the month early."""
+    days = ((day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)).day
+    return MONTH * day.day // days
+
+
 def wanted(fixtures, now):
     return any(hbt.utc(f["start_utc"]) > now and day_of(hbt.utc(f["start_utc"])) == day_of(now) for f in fixtures)
 
 
 def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=time.sleep, research_usage=None):
-    """usage: {day, calls}. save_usage must be durable before the first request.
+    """usage: {day, calls, month, month_calls}. save_usage must be durable before the first request.
 
     Returns quotes, usage, notes (need a look) and info (normal: a missing bookmaker, a match we do not know)."""
     clock = (lambda: now) if now else (lambda: datetime.now(timezone.utc))
     today = str(day_of(clock()))
-    usage = dict(usage) if usage.get("day") == today and type(usage.get("calls")) is int else {"day": today, "calls": 0}
+    utc = clock().astimezone(timezone.utc)      # the provider counts calendar months in UTC
+    month = f"{utc:%Y-%m}"
+    spent = usage.get("month_calls", 0) if usage.get("month") == month else 0
+    usage = {"day": today, "calls": usage["calls"] if usage.get("day") == today and type(usage.get("calls")) is int else 0,
+             "month": month, "month_calls": spent}
     if not wanted(fixtures, clock()):
         return [], usage, [], ["no match to come today, no request sent"]
     key = os.environ.get(KEY, "").strip()
@@ -269,12 +281,19 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
     reserve = len(active) * (PAGES + 1)
     if not key or not room(usage["calls"], research, reserve):
         return [], usage, [f"prices: {'no key ' + KEY if not key else 'daily limit'}, no request sent"], []
+    if type(spent) is not int or spent < 0 or spent + reserve > MONTH:
+        return [], usage, ["prices: monthly limit, no request sent"], []
+    if f"{utc + LONGEST:%Y-%m}" != month:
+        return [], usage, [], ["prices: the UTC month ends within minutes, no request sent"]
+    if spent >= pace(utc.date()):
+        return [], usage, [], ["prices: the share of the month for today is used, no request sent"]
     before = usage["calls"]
-    usage["calls"] = before + reserve
+    usage.update(calls=before + reserve, month_calls=spent + reserve)
     save_usage(usage)
     with ThreadPoolExecutor(len(active)) as pool:
         answers = dict(zip(active, pool.map(lambda b: board(b, key, opener, pause, clock), active)))
-    usage["calls"] = before + sum(spent for _, spent, _ in answers.values())
+    made = sum(count for _, count, _ in answers.values())
+    usage.update(calls=before + made, month_calls=spent + made)
     save_usage(usage)
     quotes, info, failed, seen = [], [], 0, clock()
     for book, (events, _, problem) in answers.items():
