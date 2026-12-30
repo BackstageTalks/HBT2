@@ -1,10 +1,13 @@
-"""Manual results-only settlement: official public scores, cached feed, existing issued ledger.
+"""Results-only settlement: official public scores, cached feed, existing issued ledger.
 
-No new odds, provider feed calls, reservation or offer. No publication here.
+No new odds, reservation or offer. No publication here.
+python -m hbt_settle --state state            by hand: official pages and the feed files already stored
+python -m hbt_settle --state state --evening  every half hour: nothing is read until an issued pick should be over; then only the
+                                              source of that pick, at most EVENING_CALLS requests to the results feed
 The workflow must explicitly opt in and use the same private state writer lock as daily.
 """
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -19,6 +22,31 @@ import hbt_nations
 import hbt_offer
 import hdb_update
 from hbt_runtime import private_path, require_private_config
+
+
+OVER = timedelta(minutes=80)        # a match without extra time is over about 90 minutes after its start
+GIVE_UP = timedelta(hours=8)        # later the daily run looks for the result
+EVENING_CALLS = 4
+OFFICIAL = set(hdb_update.SOURCES)     # these results come from the pages of the leagues, the others from the feed
+
+
+def waiting(ledger, now):
+    """Issued picks without a result whose match should be over by now."""
+    return [p for p in ledger["picks"] if "result" not in p and OVER <= now - hbt.utc(p["start_utc"]) <= GIVE_UP]
+
+
+def evening(state, now, opener=None, clock=None):
+    """One look for new results, or None when no pick waits for one."""
+    due = waiting(load(state / "ledger.json"), now)
+    if not due:
+        return None
+    feed, problem = [p for p in due if p["league"] not in OFFICIAL], None
+    if feed:
+        key = os.environ.get("RAPIDAPI_KEY", "").strip()
+        days = sorted({hbt.utc(p["start_utc"]).date() for p in feed})
+        problem = hbt_feed.run(state / "feed", key, now, EVENING_CALLS, opener=opener, days=days)["problem"] if key else "feed: no RAPIDAPI_KEY"
+    report = run(state, now, update=len(feed) < len(due), clock=clock)
+    return dict(report, feed_problem=problem)
 
 
 def load(path):
@@ -99,12 +127,22 @@ def run(state, now, update=True, clock=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)
+    parser.add_argument("--evening", action="store_true")
     args = parser.parse_args()
     require_private_config()
     for name in ("scores.csv", "fixtures.json", "ledger.json", "quotes.json", "teams.json", "usage.json"):
         if not (args.state / name).is_file() or (args.state / name).is_symlink():
             raise SystemExit("required private state missing; no requests")
-    report = run(args.state, datetime.now(timezone.utc), clock=lambda: datetime.now(timezone.utc))
+    clock = lambda: datetime.now(timezone.utc)
+    if args.evening:
+        report = evening(args.state, clock(), clock=clock)
+        new = sum(report["newly_settled"].values()) if report else 0
+        problem = bool(report and report["feed_problem"])       # a match still being played is no problem; the daily run reports the rest
+        if report and os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                out.write("looked=true\n" + ("new=true\n" if new else ""))
+        return 2 if problem else 0
+    report = run(args.state, clock(), clock=clock)
     problem = bool(report["official_failures"] or report["official_problems"] or report["late"])
     print(json.dumps({"time":report["run_utc"], "counts":report["newly_settled"], "status":"problem" if problem else "ok"}))
     return 2 if problem else 0

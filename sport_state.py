@@ -220,10 +220,12 @@ def commit_and_push(mode):
         if set(git(STATE, "diff", "--cached", "--name-only").decode().splitlines()) - {"usage.json"}:
             raise ValueError("unexpected staged state changes")
         git(STATE, "add", "--", "usage.json")
-    elif mode == "settle":
+    elif mode in ("settle", "evening"):
         validate_state()
         allowed = {"scores.csv", "ledger.json", "settlement-report.json"}
-        if set(git(STATE, "diff", "--cached", "--name-only").decode().splitlines()) - allowed:
+        if mode == "evening":       # it also read today's matches from the results feed
+            allowed.add("feed")
+        if any(name not in allowed and name.split("/")[0] not in allowed for name in git(STATE, "diff", "--cached", "--name-only").decode().splitlines()):
             raise ValueError("unexpected staged settlement changes")
         if not (STATE / "settlement-report.json").is_file():
             raise ValueError("settlement report missing")
@@ -236,7 +238,7 @@ def commit_and_push(mode):
         validate_state()
         git(STATE, "add", "-A")
     if git(STATE, "diff", "--cached", "--name-only"):
-        message = "Reserve price requests" if mode == "reserve" else ("Results-only settlement " if mode == "settle" else "Daily run ") + datetime.now(timezone.utc).isoformat()
+        message = "Reserve price requests" if mode == "reserve" else ("Results-only settlement " if mode in ("settle", "evening") else "Daily run ") + datetime.now(timezone.utc).isoformat()
         git(STATE, "commit", "-qm", message)
     push = lambda: git(STATE, "push", "-q", "origin", "HEAD:refs/heads/" + BRANCH, authenticated=True)
     try:
@@ -250,7 +252,7 @@ def commit_and_push(mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("pull", "display", "reserve", "save", "crash", "settle"))
+    parser.add_argument("command", choices=("pull", "display", "reserve", "save", "crash", "settle", "evening"))
     args = parser.parse_args()
     try:
         if args.command in ("pull", "display"):

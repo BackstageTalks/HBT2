@@ -123,7 +123,8 @@ def store(path, rows):
     write(path, out.getvalue())
 
 
-def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
+def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep, days=None):
+    """days: read only the matches of these UTC days, no leagues and no history (the evening results of hbt_settle.py)."""
     folder.mkdir(parents=True, exist_ok=True)
     index = folder / "index.json"
     state = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {"ids": {}, "seasons": {}}
@@ -156,12 +157,12 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
         return rows
 
     try:
-        if len(state["ids"]) < len(LEAGUES):
+        if days is None and len(state["ids"]) < len(LEAGUES):
             found = {((x.get("country") or {}).get("name"), x.get("name")): x["id"] for x in pages("/leagues")}
             state["ids"] = {ours: found[(c, n)] for c, n, ours in LEAGUES if (c, n) in found}
             report += [f"unknown league {c} / {n}" for c, n, _ in LEAGUES if (c, n) not in found]
         ours = {v: k for k, v in state["ids"].items()}
-        for day in (now.date(), now.date() - timedelta(days=1)):
+        for day in (now.date(), now.date() - timedelta(days=1)) if days is None else days:
             changed = {}
             for m in pages("/matches", date=str(day)):
                 league, year = ours.get(m["league"]["id"]), m["league"].get("season")
@@ -176,7 +177,7 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
                 store(folder / f"{name}.csv", read(folder / f"{name}.csv") | rows)
             report.append(f"{day}: {sum(map(len, changed.values()))} matches of our leagues")
         today = True
-        for season in range(current, current - back - 1, -1):
+        for season in range(current, current - back - 1, -1) if days is None else ():
             for _, _, league in LEAGUES:
                 name, done = f"{league}-{season}", state["seasons"].get(f"{league}-{season}")
                 if league not in state["ids"] or done and (season < current or (now - datetime.fromisoformat(done["read"])).days < 7):

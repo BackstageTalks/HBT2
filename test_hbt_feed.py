@@ -59,6 +59,13 @@ class Feed(unittest.TestCase):
         self.run_feed(fake, now=NOW + timedelta(days=8))
         self.assertEqual(fake.urls[2][1]["leagueId"], "0")     # the running season is read again after a week
 
+    def test_evening_reads_one_day_and_no_history(self):
+        self.run_feed(Fake())
+        fake = Fake()
+        report = f.run(self.root, "secret", NOW + timedelta(days=8), 4, opener=fake, pause=lambda s: None, days=[NOW.date()])
+        self.assertEqual(([u[1].get("date") for u in fake.urls], report["requests"], report["problem"]), (["2026-12-23"], 1, None))
+        self.assertEqual(f.read(self.root / "de-2hbl-2026.csv")["5"]["score"], "33-30")
+
     def test_stops_near_the_daily_limit_and_hides_the_key(self):
         self.assertEqual(self.run_feed(Fake(left=7), calls=50)["requests"], 2)
         report = self.run_feed(Fake(fail=403), calls=50)
