@@ -500,7 +500,7 @@ def main():
         pages, rid, attempt, retest = config(os.environ)
         # The Pulse key remains only in this Python process. Neither private git
         # subprocesses nor their logs inherit or contain it.
-        key = os.environ.pop("PULSE_PRO", "").strip()
+        key = os.environ.pop("PULSE_HBTBT", "").strip()
         stats.reason = "missing-key"
         require(bool(key))
         stats.reason = "archive-init"

@@ -239,7 +239,7 @@ class ResearchTests(unittest.TestCase):
     def test_missing_and_arbitrary_exception_never_log_secret(self):
         env={"GITHUB_REPOSITORY":p.CODE_REPO,"DATA_REPO":p.REPO,"GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch",
              "HBT_PULSE_RESEARCH":"on","SPORT_SPLIT_ENABLED":"on","PRO_CONFIRMED":"true","PAGES_PER_BOOK":"1","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1"}
-        for extra,reason in (({},"missing-key"),({"PULSE_PRO":"fake-secret-sentinel"},"archive-init")):
+        for extra,reason in (({},"missing-key"),({"PULSE_HBTBT":"fake-secret-sentinel"},"archive-init")):
             out=io.StringIO()
             with patch.dict("os.environ",dict(env,**extra),clear=True),patch.object(p,"PrivateArchive",side_effect=ValueError("private-error-sentinel")),redirect_stdout(out):
                 self.assertEqual(p.main(),1)
@@ -323,8 +323,8 @@ class LocalGitArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             a,git,remote=self.make(d);day=p.day_of(datetime.now(timezone.utc))
             with patch.object(p.sport_state,"git",git):
-                a.ordinary_usage={"day":day,"calls":112};a.preflight(day,3)
-                a.ordinary_usage={"day":day,"calls":113}
+                a.ordinary_usage={"day":day,"calls":136};a.preflight(day,3)
+                a.ordinary_usage={"day":day,"calls":137}
                 with self.assertRaises(p.Stop):a.preflight(day,3)
                 a.ordinary_usage={"day":"2999-01-01","calls":0}
                 with self.assertRaises(p.Stop):a.preflight(day,1)
@@ -355,11 +355,11 @@ class LocalGitArchiveTests(unittest.TestCase):
                 for wrong,run in (("doxxbet-sk","13"),("tipsport","12")):
                     with self.assertRaises(p.Stop):
                         p.run(a,"fake-replacement",1,run,"1",opener=Opener(False),clock=lambda:now,pause=lambda _:None,retest_book=wrong)
-                a.ordinary_usage={"day":day,"calls":120}
+                a.ordinary_usage={"day":day,"calls":144}
                 with self.assertRaises(p.Stop):
                     p.run(a,"fake-replacement",1,"13","1",opener=Opener(False),clock=lambda:now,pause=lambda _:None,retest_book="tipsport")
                 self.assertEqual(len(calls),1)
-                a.ordinary_usage={"day":day,"calls":119}
+                a.ordinary_usage={"day":day,"calls":143}
                 stats=p.run(a,"fake-replacement",1,"13","1",opener=Opener(False),clock=lambda:now,pause=lambda _:None,retest_book="tipsport")
                 self.assertEqual((stats.attempts,stats.pages,stats.finals,stats.halves),(1,1,1,1))
                 self.assertEqual(research_reserved(a.path,day),2)

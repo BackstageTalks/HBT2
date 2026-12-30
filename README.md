@@ -66,18 +66,27 @@ and score/period arithmetic must be verified before an offline HDB import.
 Only new claim/response/receipt paths under `research/api-sh-handball/` may
 be added to the existing private state branch. No old rows are replaced.
 
+## Pulse prices
+
+Handball reads Niké, Tipsport and Fortuna with its own key `PULSE_HBTBT`: 500 requests a month, counted in
+`usage.json` with every reservation and retry. A run reads at most four pages per bookmaker and starts only while
+the month is not ahead of its pace, so busy days cannot empty it early. `PULSE_PRO` belongs to tennis.
+
 ## Optional Pulse historical result research (manual, inactive)
+
+Since 30 December 2026 the workflow gets no key: its pages do not fit into the 500 requests a month. It stops with
+`missing-key` before any request.
 
 `pulse-results-research.yml` is a private research collector, not a new daily
 board or settlement path. It requires `SPORT_SPLIT_ENABLED=on`, a separate
 `HBT_PULSE_RESEARCH=on` gate, the exact private HBT data repository, the HBT-only
-`PULSE_PRO` secret and explicit confirmation of that account's included plan.
+`PULSE_HBTBT` secret and explicit confirmation of that account's included plan.
 The first pilot is one page each from three documented result endpoints
 (Tipsport, DOXXbet SK and Winamax FR); an explicitly selected bound of up to
 three pages each permits at most nine requests in a Bratislava calendar day.
 No automatic retries, key switching, new crons or production changes. It shares
 the existing `hbt-state` concurrency group; it does not change the ordinary
-`usage.json` counter and leaves headroom for an ordinary 39-call reservation.
+`usage.json` counter and leaves headroom for one ordinary reservation.
 Ordinary price collection counts the same-day durable research receipts before
 its existing reservation, so ordinary calls plus research attempts never exceed
 the same local 160/day HBT cap. Corrupt receipts stop price requests; even a
@@ -90,7 +99,7 @@ running. Missing/inconsistent headers, HTTP errors including 429, unknown page
 shape, repeated IDs, state conflicts or a failed private receipt push stop the
 collector. A normal research session is never replayed on the same Bratislava
 day. One exception is a separately approved credential retest: after replacing
-or revoking/reissuing only the HBT `PULSE_PRO` key, confirm its included plan,
+or revoking/reissuing only the HBT `PULSE_HBTBT` key, confirm its included plan,
 select the same failed first-page bookmaker in `retest_book`, set
 `retest_key_replaced=true`, and keep `pages_per_book=1`. Exactly one prior
 first-page claim and no persisted page anywhere for that day are required.

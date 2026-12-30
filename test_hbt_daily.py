@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 import io
 import json
 import os
@@ -104,7 +104,7 @@ class Prices(unittest.TestCase):
 
     def collect(self, usage=None, now=NOON, fixtures=None, key="secret", **books):
         self.fake = Fake(**books)
-        with mock.patch.dict(os.environ, {"PULSE_PRO": key}):
+        with mock.patch.dict(os.environ, {hbt_pulse.KEY: key}):
             return hbt_pulse.collect(self.fx if fixtures is None else fixtures, TEAMS, usage or {}, lambda u: self.saved.append(dict(u)), now, self.fake, self.waits.append)
 
     def test_quotes_fit_the_offer(self):
@@ -139,6 +139,21 @@ class Prices(unittest.TestCase):
                      dict(usage={"day": str(DAY.date()), "calls": hbt_pulse.CALLS_A_DAY - hbt_pulse.RUN + 1})):
             self.collect(nike_sk=[[game()]], **more)
             self.assertEqual(self.fake.urls, [], more)
+
+    def test_month_is_counted_paced_and_stops_at_500(self):
+        today, month = str(DAY.date()), str(DAY.date())[:7]
+        self.assertEqual(hbt_pulse.MONTH, 500)
+        self.assertEqual([hbt_pulse.pace(date(2027, *d)) for d in ((1, 1), (1, 31), (2, 14), (2, 28))], [16, 500, 250, 500])
+        _, usage, _, _ = self.collect(nike_sk=[[game()]])
+        self.assertEqual((usage["month"], usage["month_calls"], self.saved[0]["month_calls"]), (month, 3, hbt_pulse.RUN))
+        _, usage, _, _ = self.collect(usage={"day": "2000-01-01", "calls": 9, "month": month, "month_calls": 1}, nike_sk=[[game()]])
+        self.assertEqual((usage["day"], usage["calls"], usage["month_calls"]), (today, 3, 4))
+        _, usage, _, _ = self.collect(usage={"day": today, "calls": 3, "month": "2000-01", "month_calls": 500}, nike_sk=[[game()]])
+        self.assertEqual((usage["calls"], usage["month_calls"]), (6, 3))
+        for spent, word in ((hbt_pulse.pace(DAY.date()), "share of the month"), (hbt_pulse.MONTH - hbt_pulse.RUN + 1, "monthly limit"), ("x", "monthly limit")):
+            quotes, _, notes, info = self.collect(usage={"month": month, "month_calls": spent}, nike_sk=[[game()]])
+            self.assertEqual((quotes, self.fake.urls), ([], []), spent)
+            self.assertIn(word, str((notes, info)))
 
     def test_other_match_is_reported_not_guessed(self):
         quotes, _, _, info = self.collect(nike_sk=[[game("AC Starvale", "HC Dreamridge")]])
