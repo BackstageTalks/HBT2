@@ -128,3 +128,8 @@ Endpoint references: https://api.pulsescore.net/api/tipsport/doc,
 https://api.pulsescore.net/api/doxxbet-sk/doc,
 https://api.pulsescore.net/api/winamax/doc and
 https://pulsescore.net/blog/getting-started-with-pulsescore-api.
+
+`details.yml` (HBT match details) reads at most 50 requests a night from the free plan of HandballAPI (RapidAPI, `RAPIDAPI_KEY`)
+into the private `research/rapid-details-v1`: shots, saves, turnovers, fast breaks and suspensions of finished matches in the
+countries of our leagues, newest first, then older seasons. The day is stored as reserved before the first request. Nothing of it
+reaches the model, the offer or the web. `HBT_DETAILS=off` stops it.
