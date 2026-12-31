@@ -128,3 +128,7 @@ Endpoint references: https://api.pulsescore.net/api/tipsport/doc,
 https://api.pulsescore.net/api/doxxbet-sk/doc,
 https://api.pulsescore.net/api/winamax/doc and
 https://pulsescore.net/blog/getting-started-with-pulsescore-api.
+
+Proved corrections of the results feed live in the private `feed/corrections.json` (`{id: {league, start_utc, was, score, proof}}`).
+They are applied while reading, only as long as the provider sends the same wrong score. The feed files themselves are never edited,
+because every season is read again after a week.

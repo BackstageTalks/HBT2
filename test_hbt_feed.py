@@ -173,6 +173,22 @@ class Load(unittest.TestCase):
         self.assertEqual([(x["event_id"], x["phase"]) for x in fixtures], [("hh:900", "regular"), ("hh:901", "playoff")])
         self.assertEqual((off, teams["no-eliteserien:1"]), ({"hh:902"}, {"name": "T1", "aliases": ["T1"]}))
 
+    def test_proved_correction_until_the_provider_changes_the_score(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            line = dict(zip(f.FIELDS, ("7", "2026-12-01T18:00:00Z", "1", "A", "2", "B", "Finished", "56-60", "22-22", "34-38", "")))
+            fix = {"7": {"league": "de-2hbl", "start_utc": line["start_utc"], "was": "56-60", "score": "35-41", "proof": ["x"]}}
+            (folder / "corrections.json").write_text(json.dumps(fix))
+            def goals(**change):
+                f.store(folder / "de-2hbl-2026.csv", {"7": dict(line, **change)})
+                found = []
+                f.load(folder, NOW, found)
+                return [(r["home_goals"], r["away_goals"]) for r in found]
+            self.assertEqual(goals(), [(35, 41)])
+            self.assertEqual(f.read(folder / "de-2hbl-2026.csv")["7"]["score"], "56-60")      # the file stays as received
+            self.assertEqual(goals(score="34-41"), [(34, 41)])
+            self.assertEqual(goals(start_utc="2026-12-02T18:00:00Z"), [(56, 60)])
+
     def test_history_needs_120_played_matches(self):
         r = dict(first="", second="", week="3", home_id="1", home="A", away_id="2", away="B", status="Finished", score="30-28")
         rows = {str(i): dict(r, id=str(i), start_utc=f"2026-{10 + i // 28 % 2}-{i % 28 + 1:02}T{10 + i // 56}:00:00.000Z") for i in range(120)}
