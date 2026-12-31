@@ -249,6 +249,13 @@ def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(t
     return events, spent, f"{BOOKS[book]}: more than {PAGES} pages"
 
 
+def low_headroom(day, spent, reserve):
+    """Estimate a full reservation every remaining UTC day, without changing limits."""
+    from calendar import monthrange
+    remaining = monthrange(day.year, day.month)[1] - day.day
+    return spent + remaining * reserve > MONTH
+
+
 def pace(day):
     """How much of the month may be gone when a run of this day starts. Busy days must not empty the month early."""
     days = ((day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)).day
@@ -301,4 +308,6 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
         quotes += rows
         info += [f"{BOOKS[book]}: {len(events)} matches, {len(rows)} ours"] + ([problem] if problem else []) + [f"not joined: {x}" for x in unknown]
         failed += bool(problem)
+    if low_headroom(utc.date(), usage["month_calls"], reserve):
+        info.append("prices: insufficient monthly headroom for one full reservation per remaining day")
     return quotes, usage, ["prices: no bookmaker answered well"] if failed == len(active) and not quotes else [], info

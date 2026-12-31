@@ -186,7 +186,9 @@ def offer(rows, fixtures, quotes, as_of, ledger=None):
         if e["event_id"] in unique:
             raise ValueError(f"duplicate fixture: {e['event_id']}")
         unique.add(e["event_id"])
-        if day_of(e["start_utc"]) != today:
+        if e["league"] == hbt_nations.LEAGUE and os.environ.get("HBT_WC_ISSUE") != "on":
+            skip("wc_issue_disabled")
+        elif day_of(e["start_utc"]) != today:
             skip("another_day")
         elif e["start_utc"] <= as_of + LEAD or e["event_id"] in played:
             skip("started_or_played")

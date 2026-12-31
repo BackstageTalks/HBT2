@@ -108,6 +108,19 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
     return report
 
 
+def signal_reserve(report):
+    if os.getenv("GITHUB_OUTPUT") and any(
+            msg.startswith(("prices: insufficient monthly headroom", "prices: monthly limit",
+                            "prices: the share of the month"))
+            for msg in report["info"] + report["notes"] if isinstance(msg, str)):
+        try:
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print("low_reserve=true", file=output)
+        except OSError:
+            return False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--state", type=Path, required=True)
@@ -131,6 +144,8 @@ def main():
                                    env=dict(os.environ, SPORT_DATA_TOKEN=state_token))) if a.keep_usage else None
     report = run(a.state, load(private_path("teams.json"), {}), datetime.now(timezone.utc), odds=not a.no_odds, keep_usage=keep,
                  clock=lambda: datetime.now(timezone.utc))
+    if not signal_reserve(report):
+        return 2  # save state, report a problem
     print(json.dumps({"time": report["run_utc"], "counts": report["picks_today"],
                       "status": "problem" if report["notes"] else "ok"}))
     return 2 if report["notes"] else 0        # 1 is a crash: then nothing is sent to the web
