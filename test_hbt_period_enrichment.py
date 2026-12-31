@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import hbt_feed as feed
-from hbt_period_enrichment import enriched, load_manifest
+from hbt_period_enrichment import audit_rows, enriched, load_manifest, main
 
 NOW = datetime(2026, 12, 31, tzinfo=timezone.utc)
 FILE = "nl-eredivisie-2026.csv"
@@ -93,6 +93,54 @@ class PeriodEnrichment(unittest.TestCase):
                 feed.load(folder, NOW)
                 self.assertEqual(observed.call_args_list[0].args[0]["first"], "17-14")
             self.assertEqual(feed.read(path), {"99": refreshed})
+
+    def test_audit_changed_cells_held_and_replay(self):
+        other = dict(ROW, id="100", first="15-16")
+        files = {FILE: {"99": ROW, "100": other}}
+        report = audit_rows(files, {"99": ITEM, "100": ITEM, "101": ITEM}, NOW)
+        self.assertEqual((report["changed_rows"], report["changed_half_cells"],
+                          report["already_identical"], report["held"]), (1, 1, 1, 1))
+        self.assertEqual((report["regular_finals"], report["complete_periods_before"],
+                          report["complete_periods_after"], report["replay_changed_rows"]), (2, 1, 2, 0))
+
+    def test_audit_cli_reports_aggregate_only(self):
+        import contextlib
+        import hashlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / FILE
+            feed.store(path, {"99": ROW})
+            manifest = folder / "test.json"
+            raw = json.dumps({"99": ITEM}).encode()
+            manifest.write_bytes(raw)
+            capture = io.StringIO()
+            args = ["hbt_period_enrichment", "--feed", tmp, "--manifest", str(manifest),
+                    "--as-of", NOW.isoformat()]
+            with patch("sys.argv", args), contextlib.redirect_stdout(capture):
+                self.assertEqual(main(), 0)
+            report = json.loads(capture.getvalue())
+            self.assertEqual(report["manifest_sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(report["changed_rows"], 1)
+            self.assertNotIn("99", report)
+            self.assertEqual(feed.read(path), {"99": ROW})
+
+    def test_duplicate_native_fixture_is_not_enriched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / FILE
+            feed.store(path, {"99": ROW})
+            row_line = path.read_text().splitlines()[1]
+            with path.open("a") as out:
+                out.write(row_line + "\n")
+            rows, duplicates = feed.read_with_duplicates(path)
+            self.assertEqual(duplicates, {"99"})
+            self.assertEqual(audit_rows({FILE: rows}, {"99": ITEM}, NOW,
+                             duplicates={FILE: duplicates})["held"], 1)
+            (folder / "period-enrichments.json").write_text(json.dumps({"99": ITEM}))
+            with patch.object(feed, "regulation", wraps=feed.regulation) as observed:
+                feed.load(folder, NOW)
+                self.assertEqual(observed.call_args_list[0].args[0]["first"], "")
 
     def test_existing_score_correction_dominates_period_overlay(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -45,6 +45,20 @@ only its existing regulation goals and no flags/cron/provider usage are
 changed. The overlay helper may also be used for a separate offline period
 coverage audit. This does not claim that period stats are model features.
 
+Deterministic aggregate-only dry run (also valid after the separate private
+manifest has been installed; raw CSVs remain unchanged):
+
+```sh
+python3 -m hbt_period_enrichment --feed state/feed \
+  --manifest /path/to/approved-manifest.json --as-of 2026-12-31T00:00:00Z
+```
+
+The report includes the exact manifest SHA-256/byte size, requested/changed/
+held/already-identical rows, written-in-view half cells and goal components,
+regular-time final totals, period completeness before/after, and replay delta.
+Duplicate source-native IDs in the same CSV are withheld. It prints no rows,
+IDs, player/team names, paths, or raw provider values. No files are modified.
+
 Tests: `python3 -m unittest -v test_hbt_period_enrichment test_hbt_feed`.
 A live/private archive write, corrections to full-time scores or a feature
 change are outside this PR.

@@ -110,11 +110,21 @@ def _on_utc_day(m, day):
         return False
 
 
-def read(path):
+def read_with_duplicates(path):
     if not path.exists():
-        return {}
+        return {}, set()
+    rows, duplicates = {}, set()
     with path.open(encoding="utf-8", newline="") as source:
-        return {r["id"]: r for r in csv.DictReader(source)}
+        for row in csv.DictReader(source):
+            key = row["id"]
+            if key in rows:
+                duplicates.add(key)
+            rows[key] = row
+    return rows, duplicates
+
+
+def read(path):
+    return read_with_duplicates(path)[0]
 
 
 def corrected(rows, league, fixes):
@@ -266,7 +276,9 @@ def load(folder, now, settlement=None):
         league = path.stem[:-5]
         if league not in {x[2] for x in LEAGUES} - OFFICIAL:
             continue
-        rows = enriched(corrected(read(path), league, fixes), path.name, period_enrichments, now, fixes)
+        raw_rows, duplicates = read_with_duplicates(path)
+        rows = enriched(corrected(raw_rows, league, fixes), path.name, period_enrichments, now,
+                        set(fixes) | duplicates)
         if league == "wc-men" and wc_calendar():
             every.setdefault(league, {})
             for key, entry in rows.items():
