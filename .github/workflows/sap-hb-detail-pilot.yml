@@ -1,0 +1,44 @@
+name: HBT SportsAPI Pro isolated detail pilot
+# Manual-only; private aggregate receipts, no published artifacts, no provider work on PR.
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: Enter SAP HB PILOT 14 CALLS after separate owner approval
+        type: string
+        required: true
+      approved_sha:
+        description: Exact reviewed 40-character main commit SHA approved for this pilot
+        type: string
+        required: true
+      free_no_topup_confirmed:
+        description: Confirm independent HB Free 100/day, no paid balance or auto top-up, no concurrent SAP user
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: hbt-sap-hb-detail-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_SAP_PILOT_ENABLED == 'on' && inputs.approval == 'SAP HB PILOT 14 CALLS' && inputs.approved_sha == github.sha && inputs.free_no_topup_confirmed == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -m unittest -q test_hbt_sap_gap_pilot
+      - name: Bounded isolated HB detail check
+        env:
+          SPORT_SPLIT_ENABLED: ${{ vars.SPORT_SPLIT_ENABLED }}
+          HBT_SAP_PILOT_ENABLED: ${{ vars.HBT_SAP_PILOT_ENABLED }}
+          HBT_SAP_APPROVAL: ${{ inputs.approval }}
+          HBT_SAP_APPROVED_SHA: ${{ inputs.approved_sha }}
+          HBT_SAP_FREE_CONFIRMED: ${{ inputs.free_no_topup_confirmed }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+          SAP_HBTBT: ${{ secrets.SAP_HBTBT }}
+        run: python3 -m hbt_sap_gap_pilot
