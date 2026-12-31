@@ -249,6 +249,9 @@ def board(book, key, opener=None, pause=time.sleep, clock=lambda: datetime.now(t
     return events, spent, f"{BOOKS[book]}: more than {PAGES} pages"
 
 
+HEADROOM_WARNING = "prices: insufficient monthly headroom for one full reservation per remaining day"
+
+
 def low_headroom(day, spent, reserve):
     """Estimate a full reservation every remaining UTC day, without changing limits."""
     from calendar import monthrange
@@ -293,7 +296,10 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
     if f"{utc + LONGEST:%Y-%m}" != month:
         return [], usage, [], ["prices: the UTC month ends within minutes, no request sent"]
     if spent >= pace(utc.date()):
-        return [], usage, [], ["prices: the share of the month for today is used, no request sent"]
+        info = ["prices: the share of the month for today is used, no request sent"]
+        if low_headroom(utc.date(), spent, reserve):
+            info.append(HEADROOM_WARNING)
+        return [], usage, [], info
     before = usage["calls"]
     usage.update(calls=before + reserve, month_calls=spent + reserve)
     save_usage(usage)
@@ -309,5 +315,5 @@ def collect(fixtures, teams, usage, save_usage, now=None, opener=None, pause=tim
         info += [f"{BOOKS[book]}: {len(events)} matches, {len(rows)} ours"] + ([problem] if problem else []) + [f"not joined: {x}" for x in unknown]
         failed += bool(problem)
     if low_headroom(utc.date(), usage["month_calls"], reserve):
-        info.append("prices: insufficient monthly headroom for one full reservation per remaining day")
+        info.append(HEADROOM_WARNING)
     return quotes, usage, ["prices: no bookmaker answered well"] if failed == len(active) and not quotes else [], info

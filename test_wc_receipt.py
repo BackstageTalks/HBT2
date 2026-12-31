@@ -101,6 +101,28 @@ class WorldCupReceipt(unittest.TestCase):
             self.assertEqual(final["picks"][0]["result"], "loss")
             self.assertEqual(run(self.later), final)
 
+    def test_paced_collect_signals_only_real_monthly_risk(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        import hbt_daily as daily
+        now = NOON.replace(year=2027, month=1, day=13)
+        fixtures = [{"start_utc": (now + timedelta(hours=2)).isoformat()}]
+        for spent, warn in ((215, False), (230, False), (231, True), (240, True),
+                            (300, True), (480, True), (500, True)):
+            with self.subTest(spent=spent), TemporaryDirectory() as folder:
+                out = Path(folder) / "output"
+                save, opener = Mock(), Mock()
+                with patch.dict("os.environ", {pulse.KEY: "synthetic", "GITHUB_OUTPUT": str(out)}):
+                    quotes, usage, notes, info = pulse.collect(
+                        fixtures, {}, {"month": "2027-01", "month_calls": spent}, save, now, opener)
+                    self.assertTrue(daily.signal_reserve(dict(info=info, notes=notes)))
+                self.assertEqual(quotes, [])
+                self.assertEqual(usage["month_calls"], spent)
+                save.assert_not_called()
+                opener.assert_not_called()
+                self.assertEqual(out.read_text().splitlines() if out.exists() else [],
+                                 ["low_reserve=true"] if warn else [])
+
     def test_only_public_reserve_bit_leaves_daily(self):
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
