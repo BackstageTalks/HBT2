@@ -174,7 +174,8 @@ def run(get, folder, now):
     calls=0
     results=[]
     for page in (1,2):
-        data,nxt=rows_payload(get("/v1/results/yesterday",{"per_page":50,"page":page}),page)
+        # Provider docs: most adult leagues have age_group=null; filtering senior would exclude them.
+        data,nxt=rows_payload(get("/v1/results/yesterday",{"per_page":50,"page":page,"kind":"league","discipline":"indoor"}),page)
         calls+=1
         results.extend(data)
         if nxt is None:break

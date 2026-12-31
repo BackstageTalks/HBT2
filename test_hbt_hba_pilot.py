@@ -32,6 +32,17 @@ class Pilot(unittest.TestCase):
         self.assertEqual(m.result_candidate(r,NOW.date().replace(day=30),index),("name_time_score_gap",2))
         index[next(iter(index))][0]["overlay_held"]=True
         self.assertEqual(m.result_candidate(r,NOW.date().replace(day=30),index),("existing_overlay_held",0))
+    def test_local_league_age_discipline_guard(self):
+        r=row(); index={(m.instant(r["date_utc"]),"a","b"):[{"score":"25-30","first":"","second":""}]}
+        for age in (None,"senior"):
+            r["competition"]["age_group"]=age
+            self.assertEqual(m.result_candidate(r,NOW.date().replace(day=30),index),("name_time_score_gap",2))
+        r["competition"]["age_group"]="u18"
+        self.assertEqual(m.result_candidate(r,NOW.date().replace(day=30),index),("ineligible",0))
+        r["competition"].update(age_group=None,kind="cup")
+        self.assertEqual(m.result_candidate(r,NOW.date().replace(day=30),index),("ineligible",0))
+        r["competition"]["kind"]="league";r["discipline"]="beach"
+        self.assertEqual(m.result_candidate(r,NOW.date().replace(day=30),index),("ineligible",0))
     def test_conflict(self):
         r=row(); index={(m.instant(r["date_utc"]),"a","b"):[{"score":"25-30","first":"15-13","second":""}]}
         self.assertEqual(m.result_candidate(r,NOW.date().replace(day=30),index),("period_conflict",0))
@@ -42,7 +53,9 @@ class Pilot(unittest.TestCase):
             def get(path,params):
                 seen.append(path)
                 if path=="/v1/usage":return proof(10 if len(seen)==1 else 16)
-                if path=="/v1/results/yesterday":return page([row()],params["page"],2 if params["page"]==1 else 3)
+                if path=="/v1/results/yesterday":
+                    self.assertEqual(params,{"per_page":50,"page":params["page"],"kind":"league","discipline":"indoor"})
+                    return page([row()],params["page"],2 if params["page"]==1 else 3)
                 return page([])
             out=m.run(get,p,NOW)
             self.assertEqual(out["data_calls"],6);self.assertEqual(out["canonical_ready"],0)
