@@ -188,6 +188,7 @@ class Load(unittest.TestCase):
             self.assertEqual(f.read(folder / "de-2hbl-2026.csv")["7"]["score"], "56-60")      # the file stays as received
             self.assertEqual(goals(score="34-41"), [(34, 41)])
             self.assertEqual(goals(start_utc="2026-12-02T18:00:00Z"), [(56, 60)])
+            self.assertEqual(goals(status="Finished after extra time", first="28-28", second="28-28"), [(56, 56)])
 
     def test_history_needs_120_played_matches(self):
         r = dict(first="", second="", week="3", home_id="1", home="A", away_id="2", away="B", status="Finished", score="30-28")

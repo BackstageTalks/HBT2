@@ -117,11 +117,12 @@ def read(path):
 
 def corrected(rows, league, fixes):
     """Apply proved corrections (corrections.json) while the provider still sends the wrong score. The files stay as received.
+    Only matches decided in 60 minutes: after extra time the halves are needed.
     A corrected match keeps only its result: the halves of the wrong score are not used."""
     out = dict(rows)
     for key, fix in fixes.items():
         r = out.get(key)
-        if r and fix["league"] == league and r["score"] == fix["was"] and r["start_utc"] == fix["start_utc"]:
+        if r and r["status"] == "Finished" and fix["league"] == league and r["score"] == fix["was"] and r["start_utc"] == fix["start_utc"]:
             out[key] = dict(r, score=fix["score"], first="", second="")
     return out
 
