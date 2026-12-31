@@ -17,6 +17,8 @@ from pathlib import Path
 import re
 import time
 import warnings
+
+from hbt_period_enrichment import enriched, load_manifest
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -258,15 +260,19 @@ def load(folder, now, settlement=None):
     every = {}
     path = folder / "corrections.json"
     fixes = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    period_enrichments = load_manifest(folder)
     championship = defaultdict(list)
     for path in sorted(folder.glob("*-20??.csv")):
         league = path.stem[:-5]
+        if league not in {x[2] for x in LEAGUES} - OFFICIAL:
+            continue
+        rows = enriched(corrected(read(path), league, fixes), path.name, period_enrichments, now, fixes)
         if league == "wc-men" and wc_calendar():
             every.setdefault(league, {})
-            for key, entry in corrected(read(path), league, fixes).items():
+            for key, entry in rows.items():
                 championship[key].append(entry)
         elif league in {x[2] for x in LEAGUES} - OFFICIAL:
-            every.setdefault(league, {}).update(corrected(read(path), league, fixes))
+            every.setdefault(league, {}).update(rows)
     if championship:
         for key, copies in championship.items():
             resolved = copies[0] if len(copies) == 1 else _wc_duplicate(copies, now)
