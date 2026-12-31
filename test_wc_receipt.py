@@ -52,3 +52,61 @@ class WorldCupReceipt(unittest.TestCase):
         for home, away, expected in [(RIVERIA, HOSTIA, -1), (HOSTIA, RIVERIA, 1), (NORDELIA, RIVERIA, 0)]:
             row = dict(self.final, home_team_id=home, away_team_id=away)
             self.assertEqual(nations.join([row], [])[0][0]["at"], expected)
+
+    def test_daily_wc_switch_and_settlement(self):
+        import os
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import hbt_daily as daily
+        import hbt_display as display
+
+        def feed(folder, now, settlement):
+            if now > NOON:
+                settlement.append(self.final)
+            return [], [fixture(RIVERIA, HOSTIA)], {}, []
+
+        def prices(fixtures, teams, *args):
+            found = pulse.parse("nike-sk", [game("Hostzia", "Riverria")], fixtures, teams, NOON)[0]
+            return found, {}, [], []
+
+        with TemporaryDirectory() as folder, patch.object(daily.hbt_feed, "load", feed), \
+                patch.object(pulse, "collect", prices), patch.dict(os.environ, HBT_WC_CALENDAR="off"):
+            root = Path(folder)
+            from test_hbt_model import season
+            daily.hdb_update.save(root / "scores.csv", [dict(r, start_utc=r["start_utc"].isoformat()) for r in season()])
+            def run(now=NOON):
+                daily.run(root, {}, now, update=False, odds=now == NOON)
+                return daily.load(root / "ledger.json", {})
+            os.environ.pop("HBT_WC_ISSUE", None)
+            self.assertEqual(run()["picks"], [])
+            os.environ["HBT_WC_ISSUE"] = "off"
+            os.environ["HBT_WC_CALENDAR"] = "on"
+            self.assertEqual(run()["forecasts"], [])
+            os.environ["HBT_WC_ISSUE"] = "on"
+            issued = run()
+            self.assertEqual(len(issued["picks"]), 1)
+            self.assertEqual(run(), issued)
+            board = display.board(issued, daily.load(root / "teams.json", {}), NOON)
+            self.assertTrue(board["cards"][display.CARDS["TOP"]])
+            os.environ["HBT_WC_ISSUE"] = "off"
+            final = run(self.later)
+            self.assertIn("result", final["picks"][0])
+            self.assertEqual(run(self.later), final)
+
+    def test_only_public_reserve_bit_leaves_daily(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import hbt_daily as daily
+        with TemporaryDirectory() as folder:
+            out = Path(folder) / "output"
+            with patch.dict("os.environ", GITHUB_OUTPUT=str(out)):
+                self.assertTrue(daily.signal_reserve(dict(info=["private"], notes=[])))
+                self.assertFalse(out.exists())
+                for msg in ("prices: insufficient monthly headroom for one full reservation per remaining day",
+                            "prices: monthly limit, no request sent",
+                            "prices: the share of the month for today is used, no request sent"):
+                    self.assertTrue(daily.signal_reserve(dict(info=["private"], notes=[msg])))
+                self.assertEqual(out.read_text().splitlines(), ["low_reserve=true"] * 3)
+            workflow = Path(".github/workflows/daily.yml").read_text(encoding="utf-8")
+            self.assertIn("steps.run.outputs.low_reserve == 'true'", workflow)
+            self.assertIn("::warning::Handball", workflow)

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
 import hbt_model as v1
 import hbt_nations as n
@@ -69,6 +70,7 @@ class Nations(unittest.TestCase):
         q = [dict(event_id="hh:wc1", start_utc="x", book_start_utc=f"2027-01-15T{h}:00:00+00:00") for h in (17, 19)]
         self.assertEqual(n.retime([fixture(NORDELIA, PLAINLAND)], q)[1], [])
 
+    @mock.patch.dict("os.environ", HBT_WC_ISSUE="on")
     def test_offer_has_top_and_no_goals(self):
         fixtures = n.join([], [fixture(RIVERIA, HOSTIA), dict(fixture(NORDELIA, PLAINLAND, 3), start_utc="2026-05-01T17:00:00+00:00")])[1]
         self.assertEqual(len(fixtures), 1)
