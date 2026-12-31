@@ -1,0 +1,61 @@
+name: HBT HandballAPI.com read-only pilot
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: Enter HBA FREE PILOT 6 CALLS after separate owner approval
+        type: string
+        required: true
+      approved_sha:
+        description: Exact reviewed main commit SHA
+        type: string
+        required: true
+      hdb_sha:
+        description: Current exact private hbt-state SHA (read only)
+        type: string
+        required: true
+      free_confirmed:
+        description: Confirm Free plan and no concurrent HBA user or paid usage
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: hbt-hba-research
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBA_PILOT_ENABLED == 'on' && inputs.approval == 'HBA FREE PILOT 6 CALLS' && inputs.approved_sha == github.sha && inputs.free_confirmed == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -m unittest -q test_hbt_hba_pilot
+      - name: Validate private data pin
+        env:
+          HDB_SHA: ${{ inputs.hdb_sha }}
+        run: |
+          [[ "$HDB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: BackstageTalks/hbt
+          ref: ${{ inputs.hdb_sha }}
+          token: ${{ secrets.SPORT_DATA_TOKEN }}
+          path: private-hdb
+          persist-credentials: false
+          sparse-checkout: feed
+      - name: Verify read-only private pin
+        env:
+          HDB_SHA: ${{ inputs.hdb_sha }}
+        run: test "$(git -C private-hdb rev-parse HEAD)" = "$HDB_SHA"
+      - name: Bounded aggregate research
+        env:
+          HBA: ${{ secrets.HBA }}
+          HBA_APPROVED_SHA: ${{ inputs.approved_sha }}
+          HBA_APPROVAL: ${{ inputs.approval }}
+          HBA_FREE_CONFIRMED: ${{ inputs.free_confirmed }}
+          HBA_PILOT_ENABLED: ${{ vars.HBA_PILOT_ENABLED }}
+        run: python3 -m hbt_hba_pilot
