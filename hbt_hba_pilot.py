@@ -110,6 +110,16 @@ def feed_index(folder):
                     index[t,home,away].append(d)
     return index
 
+def result_key(row):
+    if not isinstance(row,dict): return None
+    h,a=row.get("home"),row.get("away")
+    if not isinstance(h,dict) or not isinstance(a,dict): return None
+    try: t=instant(row.get("date_utc"))
+    except (ValueError,TypeError):return None
+    home,away=norm(h.get("name")),norm(a.get("name"))
+    if not home or not away or home==away:return None
+    return (t,*sorted((home,away)))
+
 def result_candidate(row, yesterday, index):
     if not isinstance(row,dict) or not source_id(row.get("id"),"mt") or row.get("status")!="finished" or row.get("decided_by")!="full_time" or row.get("discipline")!="indoor":
         return "ineligible",0
@@ -171,9 +181,13 @@ def run(get, folder, now):
     results_partial=nxt is not None
     count=Counter(); cells=0
     ids=Counter(r.get("id") for r in results if isinstance(r,dict) and isinstance(r.get("id"),str))
+    contexts=Counter(k for r in results if (k:=result_key(r)) is not None)
     for r in results:
-        if isinstance(r,dict) and ids.get(r.get("id"),0)>1:
+        if isinstance(r,dict) and isinstance(r.get("id"),str) and ids[r["id"]]>1:
             count["duplicate_source_id"]+=1
+            continue
+        if result_key(r) is not None and contexts[result_key(r)]>1:
+            count["duplicate_context"]+=1
             continue
         category,n=result_candidate(r,now.date()-timedelta(days=1),index)
         count[category]+=1; cells+=n
@@ -184,7 +198,10 @@ def run(get, folder, now):
         data,nxt=rows_payload(get("/v1/meta/completeness",{"country":country,"season":"2020/21","per_page":50,"page":1}),1)
         calls+=1
         filtered=[r for r in data if isinstance(r,dict) and r.get("country")==country and r.get("season")=="2020/21" and r.get("discipline")=="indoor"]
-        metadata[country]={"rows":len(data),"eligible_rows":len(filtered),"provider_results":sum(r["results"] for r in filtered if intnorm(r.get("results"))),"half_time_99plus":sum(type(r.get("half_time_pct")) in (int,float) and r["half_time_pct"]>=99 for r in filtered),"player_lines_99plus":sum(type(r.get("with_player_lines_pct")) in (int,float) and r["with_player_lines_pct"]>=99 for r in filtered),"partial":nxt is not None}
+        comp_ids=Counter(r.get("competition_id") for r in filtered if source_id(r.get("competition_id"),"cp"))
+        unique=[r for r in filtered if source_id(r.get("competition_id"),"cp") and comp_ids[r["competition_id"]]==1 and intnorm(r.get("results"))]
+        fields=("half_time_pct","with_player_lines_pct","shots_pct","saves_pct","shots_faced_pct")
+        metadata[country]={"rows":len(data),"eligible_rows":len(unique),"held":len(filtered)-len(unique),"provider_results":sum(r["results"] for r in unique),"metadata_99plus":{f:sum(type(r.get(f)) in (int,float) and 99<=r[f]<=100 for r in unique) for f in fields},"partial":nxt is not None}
     final=usage(get("/v1/usage",{}),now,remaining=0)
     if final-first!=calls: raise Stop("usage_delta_unverified")
     return {"data_calls":calls,"account_checks":2,"usage_verified":True,"plan":"free","remaining":50-final,"result_rows":len(results),"results_partial":results_partial,"classification":dict(count),"candidate_missing_half_cells":cells,"history_metadata_2020_21":metadata,"canonical_ready":0}

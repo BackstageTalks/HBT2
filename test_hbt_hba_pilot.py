@@ -62,3 +62,28 @@ class Pilot(unittest.TestCase):
             self.assertEqual(len(seen),2)
     def test_unauthorized_path(self):
         with self.assertRaises(m.Stop):m.transport("test","/v1/anything",{})
+    def test_same_context_distinct_native_id_held(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t);(p/"league-2026.csv").write_text("id,status,start_utc,home,away,score,first,second\n")
+            seen=[]
+            def get(path,params):
+                seen.append(path)
+                if path=="/v1/usage":return proof(10 if len(seen)==1 else 15)
+                if path=="/v1/results/yesterday":return page([row(),row(id="mt_other")])
+                return page([])
+            out=m.run(get,p,NOW)
+            self.assertEqual(out["classification"],{"duplicate_context":2})
+            self.assertEqual(out["candidate_missing_half_cells"],0)
+    def test_metadata_duplicate_held(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t);(p/"league-2026.csv").write_text("id,status,start_utc,home,away,score,first,second\n")
+            seen=[]
+            def get(path,params):
+                seen.append(path)
+                if path=="/v1/usage":return proof(10 if len(seen)==1 else 15)
+                if path=="/v1/results/yesterday":return page([])
+                r={"competition_id":"cp_foo","country":params["country"],"discipline":"indoor","season":"2020/21","results":99,"half_time_pct":100}
+                return page([r,r])
+            out=m.run(get,p,NOW)
+            self.assertEqual(out["history_metadata_2020_21"]["no"]["held"],2)
+            self.assertEqual(out["history_metadata_2020_21"]["no"]["provider_results"],0)
