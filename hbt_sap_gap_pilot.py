@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import subprocess
 import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -304,13 +305,33 @@ class Archive(PrivateArchive):
         self.append({ROOT/"pilot-v1.json":record, ROOT/"claims"/(day+".json"):record})
         return record
 
-    def save_receipt(self, day, record, report):
+    def verify_claim(self, day, record):
+        # The SAP job has independent workflow concurrency. A live HBT writer
+        # can advance the branch while we wait; never fetch/rebase/retry or
+        # contact the provider on a stale/dirty local snapshot.
+        self.verify_clean()
         for rel in (ROOT/"pilot-v1.json",ROOT/"claims"/(day+".json")):
             require(sport_state.git(self.path,"show","HEAD:"+str(rel))==record,"claim-not-committed")
+        require(self.remote_sha()==self.head(),"state-advanced")
+
+    def save_receipt(self, day, record, report):
+        self.verify_claim(day,record)
         self.append({ROOT/"receipts"/(day+".json"):json_bytes(report)})
 
 
-def run(archive_factory, env=None, request=fetch, clock=lambda:datetime.now(UTC)):
+def checkout_revision():
+    try:
+        sha = subprocess.check_output(["git","rev-parse","HEAD"],stderr=subprocess.DEVNULL,
+                                      text=True,timeout=10).strip()
+        require(not subprocess.check_output(["git","status","--porcelain","--untracked-files=all"],
+                                              stderr=subprocess.DEVNULL,text=True,timeout=10),
+                "checkout-dirty")
+        return sha
+    except (OSError,subprocess.SubprocessError):
+        raise Hold("checkout-revision-unverified") from None
+
+
+def run(archive_factory, env=None, request=fetch, clock=lambda:datetime.now(UTC), revision=checkout_revision):
     env=os.environ if env is None else env
     report=Counter()
     report.update({"attempts":0,"schedule_rows":0,"partial_schedule_days":0})
@@ -323,6 +344,9 @@ def run(archive_factory, env=None, request=fetch, clock=lambda:datetime.now(UTC)
                 and env.get("SPORT_SPLIT_ENABLED")=="on" and env.get("HBT_SAP_PILOT_ENABLED")=="on"
                 and env.get("HBT_SAP_APPROVAL")==APPROVAL and env.get("HBT_SAP_FREE_CONFIRMED")=="true",
                 "not-approved")
+        approved=env.get("HBT_SAP_APPROVED_SHA")
+        require(isinstance(approved,str) and re.fullmatch(r"[a-f0-9]{40}",approved)
+                and approved==env.get("GITHUB_SHA") and approved==revision(),"approved-sha-mismatch")
         key=env.get("SAP_HBTBT")
         require(isinstance(key,str) and bool(key) and key==key.strip() and not any(ord(c)<32 for c in key),"missing-secret")
         run_id=env.get("GITHUB_RUN_ID","")
@@ -333,6 +357,10 @@ def run(archive_factory, env=None, request=fetch, clock=lambda:datetime.now(UTC)
         archive=archive_factory()
         # The account proof itself is metered. Reserve all possible attempts first.
         claim=archive.claim(day,run_id)
+        archive.verify_claim(day,claim)
+        contact_now=clock()
+        require(contact_now.date().isoformat()==day and contact_now.hour*60+contact_now.minute<1430,
+                "unsafe-date-or-reset")
         report["attempts"]+=1
         payload,_=request(key,"/status")
         remaining, reset=status(payload,clock())
@@ -343,6 +371,8 @@ def run(archive_factory, env=None, request=fetch, clock=lambda:datetime.now(UTC)
             nonlocal remaining
             require(report["attempts"]<MAX_ATTEMPTS and remaining>0 and clock().date().isoformat()==day
                     and reset-clock()>timedelta(seconds=45),"hard-stop")
+            archive.verify_claim(day,claim)
+            require(clock().date().isoformat()==day and reset-clock()>timedelta(seconds=45),"hard-stop")
             report["attempts"]+=1
             body,headers=request(key,path)
             remaining=header_quota(headers,remaining,reset,report["attempts"]==2)
@@ -395,7 +425,8 @@ def run(archive_factory, env=None, request=fetch, clock=lambda:datetime.now(UTC)
         try:
             archive.save_receipt(day,claim,result)
         except Exception:
-            return {"outcome":"STOPPED","reason":"receipt-not-confirmed","counts":{"attempts":report["attempts"]}}
+            return {"outcome":"STOPPED","reason":"receipt-not-confirmed","prior_stop_reason":reason,
+                    "counts":{"attempts":report["attempts"]}}
     return result
 
 

@@ -12,6 +12,7 @@ NOW=datetime(2026,12,31,9,tzinfo=timezone.utc)
 RESET=(NOW+timedelta(days=1)).replace(hour=0,minute=0)
 ENV={"GITHUB_REPOSITORY":"BackstageTalks/HBT2","GITHUB_REF":"refs/heads/main",
      "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"1",
+     "GITHUB_SHA":"a"*40,"HBT_SAP_APPROVED_SHA":"a"*40,
      "SPORT_SPLIT_ENABLED":"on","HBT_SAP_PILOT_ENABLED":"on","HBT_SAP_APPROVAL":m.APPROVAL,
      "HBT_SAP_FREE_CONFIRMED":"true","SAP_HBTBT":"synthetic-key"}
 
@@ -35,12 +36,21 @@ class Archive:
     def __init__(self):
         self.claims=[]
         self.receipts=[]
+        self.verifications=0
+        self.fail_verify_at=None
     def claim(self, day, run_id):
         if self.claims:
             raise m.Hold("already-claimed")
         self.claims.append((day,run_id))
         return b"proof"
+    def verify_claim(self, day, proof):
+        self.verifications+=1
+        if proof!=b"proof" or not self.claims:
+            raise m.Hold("claim-not-committed")
+        if self.fail_verify_at is not None and self.verifications>=self.fail_verify_at:
+            raise m.Hold("state-advanced")
     def save_receipt(self, day, proof, report):
+        self.verify_claim(day,proof)
         if proof!=b"proof":
             raise ValueError()
         self.receipts.append(report)
@@ -62,6 +72,7 @@ class Fake:
         }
     def __call__(self,key,path):
         assert self.archive.claims, "metered call before durable claim"
+        assert self.archive.verifications==len(self.calls)+1, "metered call without private ref and claim revalidation"
         assert key==ENV["SAP_HBTBT"]
         self.calls.append(path)
         self.left-=1
@@ -92,8 +103,8 @@ class Pilot(unittest.TestCase):
     def setUp(self):
         self.archive=Archive()
         self.fake=Fake(self.archive)
-    def run_pilot(self,env=ENV):
-        return m.run(lambda:self.archive,env,self.fake,lambda:NOW)
+    def run_pilot(self,env=ENV,revision=lambda:ENV["GITHUB_SHA"]):
+        return m.run(lambda:self.archive,env,self.fake,lambda:NOW,revision=revision)
     def test_exact_cap_aggregate_only(self):
         r=self.run_pilot()
         self.assertEqual(r["outcome"],"COMPLETE_AGGREGATE_ONLY")
@@ -113,6 +124,28 @@ class Pilot(unittest.TestCase):
             self.assertEqual(self.run_pilot(env)["outcome"],"STOPPED")
         self.assertEqual(self.fake.calls,[])
         self.assertEqual(self.archive.claims,[])
+    def test_wrong_unpinned_or_mismatched_sha_never_claims_or_contacts(self):
+        for env in ({**ENV,"HBT_SAP_APPROVED_SHA":""},
+                    {**ENV,"HBT_SAP_APPROVED_SHA":"a"*39},
+                    {**ENV,"HBT_SAP_APPROVED_SHA":"b"*40},
+                    {**ENV,"HBT_SAP_APPROVED_SHA":"A"*40,"GITHUB_SHA":"A"*40}):
+            self.assertEqual(self.run_pilot(env)["reason"],"approved-sha-mismatch")
+        self.assertEqual(self.run_pilot(revision=lambda:"c"*40)["reason"],"approved-sha-mismatch")
+        self.assertEqual(self.fake.calls,[])
+        self.assertEqual(self.archive.claims,[])
+
+    def test_pre_contact_stale_branch_stops_before_status_or_next_data(self):
+        for failed, expected in ((1,0),(2,1),(3,2)):
+            with self.subTest(failed=failed):
+                self.setUp()
+                self.archive.fail_verify_at=failed
+                result=self.run_pilot()
+                self.assertEqual(result["reason"],"receipt-not-confirmed")
+                self.assertEqual(result["prior_stop_reason"],"state-advanced")
+                self.assertEqual(result["counts"]["attempts"],expected)
+                self.assertEqual(len(self.fake.calls),expected)
+                self.assertEqual(len(self.archive.claims),1)
+
     def test_stop_after_uncertain_quota_and_preserve_claim(self):
         self.fake.header_at=2
         self.assertEqual(self.run_pilot()["reason"],"quota-headers-unverified")
@@ -161,6 +194,13 @@ class Pilot(unittest.TestCase):
         e["homeScore"]["period1"]=16
         self.assertIsNone(m.signature(e,m.DAYS[0]))
 
+    def test_actual_checkout_guard_rejects_dirty_tree(self):
+        with patch.object(m.subprocess,"check_output",side_effect=["a"*40+"\n","?? unrelated\n"]):
+            with self.assertRaisesRegex(m.Hold,"checkout-dirty"):
+                m.checkout_revision()
+        with patch.object(m.subprocess,"check_output",side_effect=["a"*40+"\n",""]):
+            self.assertEqual(m.checkout_revision(),"a"*40)
+
     def test_bad_quota_reset(self):
         with self.assertRaises(m.Hold):
             m.header_quota({"x-ratelimit-limit":"100","x-ratelimit-remaining":"90","x-ratelimit-reset":RESET.isoformat()},95,RESET,False)
@@ -195,6 +235,23 @@ class LocalArchive(unittest.TestCase):
                     a.save_receipt("2026-12-31",proof,{"attempts":15})
                 with self.assertRaisesRegex(m.Hold,"already-claimed"):
                     a.append({Path("ledger.json"):b"other"})
+
+    def test_dirty_or_remote_advanced_after_claim_refuses_contact(self):
+        with tempfile.TemporaryDirectory() as d:
+            a,git,remote=self.make(d); root=Path(d); other=root/"other"
+            with patch.object(m.sport_state,"git",git):
+                proof=a.claim("2026-12-31","1")
+                a.verify_claim("2026-12-31",proof)
+                unrelated=a.path/"untracked"
+                unrelated.write_text("x")
+                with self.assertRaisesRegex(m.Hold,"state-advanced"):
+                    a.verify_claim("2026-12-31",proof)
+                unrelated.unlink()
+                git(root,"clone","-q","-b",m.BRANCH,str(remote),str(other))
+                git(other,"config","user.name","Synthetic");git(other,"config","user.email","synthetic@example.invalid")
+                (other/"other").write_text("x");git(other,"add","other");git(other,"commit","-qm","concurrent");git(other,"push","-q","origin",m.BRANCH)
+                with self.assertRaisesRegex(m.Hold,"state-advanced"):
+                    a.verify_claim("2026-12-31",proof)
 
     def test_remote_advance_refuses_claim(self):
         with tempfile.TemporaryDirectory() as d:

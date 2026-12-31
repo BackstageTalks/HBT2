@@ -16,7 +16,12 @@ After independent review, a separately approved operator can verify the
 actual HBT account has its own Free 100/day quota, no paid balance or auto
 top-up, no concurrent spending, assigned key present, and turn on only
 `HBT_SAP_PILOT_ENABLED`. The real workflow requires explicit main dispatch,
-first attempt, existing split gate and exact phrase `SAP HB PILOT 14 CALLS`.
+first attempt, existing split gate, exact phrase `SAP HB PILOT 14 CALLS`
+and a separately approved full 40-character main commit SHA. The dispatch
+job requires that SHA to equal the GitHub event SHA; the script also checks
+the actual clean checkout HEAD matches both, before opening private state
+or contacting the provider. The SAP job has its own concurrency group
+instead of the production HBT state group's shared pending queue.
 The flag is off absent configuration; leave it off unless specifically
 approved. The pilot refuses reuse (one immutable scope marker across days)
 and never retries or switches providers. Turn the flag off again afterwards.
@@ -25,8 +30,11 @@ Cap: **14 physical attempts** (status 1, three historical UTC day schedules
 2026-12-05, 2026-12-19, 2026-12-20, up to 4 detail + 4 statistics,
 2 lineups). Both status and data attempts count. A private, exact-readback
 Git claim for the UTC day and the fixed pilot scope is committed before the
-first metered status call; concurrent state advancement, existing claim or
-uncertain persistence stop without a provider request. A separate local cap
+first metered status call. Immediately before status and every subsequent
+metered call the private branch/ref, clean local snapshot and exact committed
+scope/day claim are revalidated. Concurrent state advancement, dirty state,
+existing claim or uncertain persistence stop without another provider
+request; no rebase, retry or force update. A separate local cap
 and verified Free 100/day provider balance/header/reset gates enforce the
 daily limit, no extra paid attempts, no 429/401/403 retry. Header proof must
 be consistent on each metered response, even 404; the pilot does not start
