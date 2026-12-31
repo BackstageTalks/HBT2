@@ -110,8 +110,7 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
 
 def signal_reserve(report):
     if os.getenv("GITHUB_OUTPUT") and any(
-            msg.startswith(("prices: insufficient monthly headroom", "prices: monthly limit",
-                            "prices: the share of the month"))
+            msg.startswith(("prices: insufficient monthly headroom", "prices: monthly limit"))
             for msg in report["info"] + report["notes"] if isinstance(msg, str)):
         try:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

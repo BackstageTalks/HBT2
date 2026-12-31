@@ -110,11 +110,13 @@ class WorldCupReceipt(unittest.TestCase):
             with patch.dict("os.environ", GITHUB_OUTPUT=str(out)):
                 self.assertTrue(daily.signal_reserve(dict(info=["private"], notes=[])))
                 self.assertFalse(out.exists())
+                paced = "prices: the share of the month for today is used, no request sent"
+                self.assertTrue(daily.signal_reserve(dict(info=[paced], notes=[])))
+                self.assertFalse(out.exists())
                 for msg in ("prices: insufficient monthly headroom for one full reservation per remaining day",
-                            "prices: monthly limit, no request sent",
-                            "prices: the share of the month for today is used, no request sent"):
+                            "prices: monthly limit, no request sent"):
                     self.assertTrue(daily.signal_reserve(dict(info=["private"], notes=[msg])))
-                self.assertEqual(out.read_text().splitlines(), ["low_reserve=true"] * 3)
+                self.assertEqual(out.read_text().splitlines(), ["low_reserve=true"] * 2)
             workflow = Path(".github/workflows/daily.yml").read_text(encoding="utf-8")
             self.assertIn("steps.run.outputs.low_reserve == 'true'", workflow)
             self.assertIn("::warning::Handball", workflow)
