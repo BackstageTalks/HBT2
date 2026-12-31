@@ -60,18 +60,25 @@ class WorldCupReceipt(unittest.TestCase):
         import hbt_daily as daily
         import hbt_display as display
 
-        def feed(folder, now, settlement):
-            if now > NOON:
-                settlement.append(self.final)
-            return [], [fixture(RIVERIA, HOSTIA)], {}, []
+        import hbt_feed as feed
 
-        def prices(fixtures, teams, *args):
-            found = pulse.parse("nike-sk", [game("Hostzia", "Riverria")], fixtures, teams, NOON)[0]
-            return found, {}, [], []
+        def store(final=False):
+            match = dict(id=101, date="2027-01-15T17:00:00Z",
+                         homeTeam=dict(id="fixture-river", name="Riverria"),
+                         awayTeam=dict(id="fixture-host", name="Hostzia"),
+                         state=(dict(description="Finished", score=dict(current="29-29"))
+                                if final else dict(description="Not started")))
+            feed.store(root / "feed" / "wc-men-2027.csv", {"101": feed.row(match)})
 
-        with TemporaryDirectory() as folder, patch.object(daily.hbt_feed, "load", feed), \
-                patch.object(pulse, "collect", prices), patch.dict(os.environ, HBT_WC_CALENDAR="off"):
+        def prices(book, *args):
+            # Synthetic pages spend no calls. Keep collection, parsing and joins real.
+            return ([game("Hostzia", "Riverria")] if book == "nike-sk" else []), 0, None
+
+        with TemporaryDirectory() as folder, patch.object(pulse, "board", prices), patch.dict(
+                os.environ, {pulse.KEY: "offline", "HBT_WC_CALENDAR": "off"}):
             root = Path(folder)
+            (root / "feed").mkdir()
+            store()
             from test_hbt_model import season
             daily.hdb_update.save(root / "scores.csv", [dict(r, start_utc=r["start_utc"].isoformat()) for r in season()])
             def run(now=NOON):
@@ -89,8 +96,9 @@ class WorldCupReceipt(unittest.TestCase):
             board = display.board(issued, daily.load(root / "teams.json", {}), NOON)
             self.assertTrue(board["cards"][display.CARDS["TOP"]])
             os.environ["HBT_WC_ISSUE"] = "off"
+            store(final=True)
             final = run(self.later)
-            self.assertIn("result", final["picks"][0])
+            self.assertEqual(final["picks"][0]["result"], "loss")
             self.assertEqual(run(self.later), final)
 
     def test_only_public_reserve_bit_leaves_daily(self):
