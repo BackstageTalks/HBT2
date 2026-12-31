@@ -115,6 +115,18 @@ def read(path):
         return {r["id"]: r for r in csv.DictReader(source)}
 
 
+def corrected(rows, league, fixes):
+    """Apply proved corrections (corrections.json) while the provider still sends the wrong score. The files stay as received.
+    Only matches decided in 60 minutes: after extra time the halves are needed.
+    A corrected match keeps only its result: the halves of the wrong score are not used."""
+    out = dict(rows)
+    for key, fix in fixes.items():
+        r = out.get(key)
+        if r and r["status"] == "Finished" and fix["league"] == league and r["score"] == fix["was"] and r["start_utc"] == fix["start_utc"]:
+            out[key] = dict(r, score=fix["score"], first="", second="")
+    return out
+
+
 def store(path, rows):
     out = io.StringIO()
     table = csv.DictWriter(out, FIELDS, lineterminator="\n")
@@ -244,15 +256,17 @@ def load(folder, now, settlement=None):
     """Gate pricing and model history only. Settlement keeps each exact provider ID."""
     results, fixtures, teams, off = [], [], {}, set()
     every = {}
+    path = folder / "corrections.json"
+    fixes = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     championship = defaultdict(list)
     for path in sorted(folder.glob("*-20??.csv")):
         league = path.stem[:-5]
         if league == "wc-men" and wc_calendar():
             every.setdefault(league, {})
-            for key, entry in read(path).items():
+            for key, entry in corrected(read(path), league, fixes).items():
                 championship[key].append(entry)
         elif league in {x[2] for x in LEAGUES} - OFFICIAL:
-            every.setdefault(league, {}).update(read(path))
+            every.setdefault(league, {}).update(corrected(read(path), league, fixes))
     if championship:
         for key, copies in championship.items():
             resolved = copies[0] if len(copies) == 1 else _wc_duplicate(copies, now)
