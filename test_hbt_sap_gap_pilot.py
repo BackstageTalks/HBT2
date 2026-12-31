@@ -1,0 +1,212 @@
+import copy
+from datetime import datetime, timedelta, timezone
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+import subprocess
+import tempfile
+
+import hbt_sap_gap_pilot as m
+
+NOW=datetime(2026,12,31,9,tzinfo=timezone.utc)
+RESET=(NOW+timedelta(days=1)).replace(hour=0,minute=0)
+ENV={"GITHUB_REPOSITORY":"BackstageTalks/HBT2","GITHUB_REF":"refs/heads/main",
+     "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"1",
+     "SPORT_SPLIT_ENABLED":"on","HBT_SAP_PILOT_ENABLED":"on","HBT_SAP_APPROVAL":m.APPROVAL,
+     "HBT_SAP_FREE_CONFIRMED":"true","SAP_HBTBT":"synthetic-key"}
+
+
+def event(day, i, country="Netherlands", league="Eredivisie"):
+    return {"id":i,"tournament":{"name":league,"category":{"name":country},
+              "uniqueTournament":{"id":100+i,"name":league,"category":{"name":country}}},
+            "startTimestamp":int(datetime.fromisoformat(day+"T15:00:00+00:00").timestamp()),
+            "homeTeam":{"id":1000+i},"awayTeam":{"id":2000+i},
+            "homeScore":{"current":31,"period1":15,"period2":16},
+            "awayScore":{"current":30,"period1":16,"period2":14},
+            "status":{"type":"finished","code":100}}
+
+
+def statistics(values):
+    return {"statistics":[{"period":"ALL","groups":[{"statisticsItems":[
+        {"name":k,"homeValue":a,"awayValue":b} for k,(a,b) in values.items()]}]}]}
+
+
+class Archive:
+    def __init__(self):
+        self.claims=[]
+        self.receipts=[]
+    def claim(self, day, run_id):
+        if self.claims:
+            raise m.Hold("already-claimed")
+        self.claims.append((day,run_id))
+        return b"proof"
+    def save_receipt(self, day, proof, report):
+        if proof!=b"proof":
+            raise ValueError()
+        self.receipts.append(report)
+
+
+class Fake:
+    def __init__(self,archive):
+        self.archive=archive
+        self.calls=[]
+        self.left=100
+        self.status_plan="Free"
+        self.bad_at=None
+        self.header_at=None
+        self.swap_detail=False
+        self.events={
+          m.DAYS[0]: [event(m.DAYS[0],1),event(m.DAYS[0],2,"Germany","Bundesliga")],
+          m.DAYS[1]: [event(m.DAYS[1],3,"Spain","División de Honor Plata")],
+          m.DAYS[2]: [event(m.DAYS[2],4,"Denmark","Herreligaen")],
+        }
+    def __call__(self,key,path):
+        assert self.archive.claims, "metered call before durable claim"
+        assert key==ENV["SAP_HBTBT"]
+        self.calls.append(path)
+        self.left-=1
+        if self.bad_at==len(self.calls):
+            raise m.Hold("http-403")
+        hdr={"x-ratelimit-limit":"100","x-ratelimit-remaining":str(self.left),"x-ratelimit-reset":RESET.isoformat()}
+        if self.header_at==len(self.calls):
+            hdr={}
+        if path=="/status":
+            return {"success":True,"account":{"plan":self.status_plan},
+                    "usage":{"daily_limit":100,"remaining":self.left,"requests_today":100-self.left,
+                             "reset_at":RESET.isoformat()}}, {}
+        if "/schedule/" in path:
+            d=path.split("/")[-1].split("?")[0]
+            return {"events":copy.deepcopy(self.events[d])},hdr
+        if path.endswith("/statistics"):
+            return statistics({"Goals":(31,30),"Total shots":(45,50),"Saves":(20,14),"7m goals":(5,4),"7m penalties":(5,5)}),hdr
+        if path.endswith("/lineups"):
+            return {"home":{"players":[{"player":{"id":7}}]},"away":{"players":[{"player":{"id":8}}]}},hdr
+        eid=int(path.split("/")[-1])
+        e=copy.deepcopy(next(e for events in self.events.values() for e in events if e["id"]==eid))
+        if self.swap_detail:
+            e["homeTeam"],e["awayTeam"]=e["awayTeam"],e["homeTeam"]
+        return {"event":e},hdr
+
+
+class Pilot(unittest.TestCase):
+    def setUp(self):
+        self.archive=Archive()
+        self.fake=Fake(self.archive)
+    def run_pilot(self,env=ENV):
+        return m.run(lambda:self.archive,env,self.fake,lambda:NOW)
+    def test_exact_cap_aggregate_only(self):
+        r=self.run_pilot()
+        self.assertEqual(r["outcome"],"COMPLETE_AGGREGATE_ONLY")
+        self.assertEqual(len(self.fake.calls),14)
+        self.assertEqual(r["counts"]["attempts"],14)
+        self.assertEqual(r["counts"]["detail_verified"],4)
+        self.assertEqual(r["stat_counts"]["saves"],4)
+        self.assertEqual(r["stat_counts"]["seven_m_goals"],4)
+        self.assertEqual(r["stat_counts"]["lineups_both_native"],2)
+        self.assertEqual(len(self.archive.receipts),1)
+        self.assertNotIn("synthetic-key",str(r))
+        self.assertNotIn("startTimestamp",str(r))
+    def test_default_off_wrong_key_and_retry(self):
+        for env in ({**ENV,"HBT_SAP_PILOT_ENABLED":"off"},
+                    {**ENV,"SAP_HBTBT":"","SAP":"alternate"},
+                    {**ENV,"GITHUB_RUN_ATTEMPT":"2"}):
+            self.assertEqual(self.run_pilot(env)["outcome"],"STOPPED")
+        self.assertEqual(self.fake.calls,[])
+        self.assertEqual(self.archive.claims,[])
+    def test_stop_after_uncertain_quota_and_preserve_claim(self):
+        self.fake.header_at=2
+        self.assertEqual(self.run_pilot()["reason"],"quota-headers-unverified")
+        self.assertEqual(len(self.fake.calls),2)
+        self.assertEqual(self.run_pilot()["reason"],"already-claimed")
+        self.assertEqual(len(self.fake.calls),2)
+    def test_not_free_stops_at_status(self):
+        self.fake.status_plan="Pro"
+        self.assertEqual(self.run_pilot()["reason"],"not-free")
+        self.assertEqual(self.fake.calls,["/status"])
+    def test_403_stops_no_retry(self):
+        self.fake.bad_at=3
+        self.assertEqual(self.run_pilot()["reason"],"http-403")
+        self.assertEqual(len(self.fake.calls),3)
+    def test_identity_conflict_blocks_statistics(self):
+        self.fake.swap_detail=True
+        r=self.run_pilot()
+        self.assertEqual(r["counts"]["identity_held"],4)
+        self.assertEqual(len(self.fake.calls),8)
+        self.assertFalse(any("statistics" in p for p in self.fake.calls))
+    def test_duplicate_schedule_id_withheld(self):
+        self.fake.events[m.DAYS[0]].append(self.fake.events[m.DAYS[0]][0])
+        r=self.run_pilot()
+        self.assertEqual(r["counts"]["duplicate_schedule_ids"],1)
+        self.assertEqual(r["counts"]["detail_verified"],3)
+    def test_current_or_extra_time_invalid(self):
+        e=event(m.DAYS[0],1)
+        self.assertIsNone(m.signature(e,m.DAYS[1]))
+        e["homeScore"]["overtime"]=2
+        self.assertIsNone(m.signature(e,m.DAYS[0]))
+    def test_false_stats_and_lineups_rejected(self):
+        self.assertEqual(m.stats(statistics({"Goals":(30,31),"Saves":(4,5)}),(31,30))[0],"conflicting-final")
+        self.assertEqual(m.stats(statistics({"Name":(1,2)}),(31,30))[0],"unrecognized")
+        self.assertEqual(m.stats(statistics({"Saves":(True,2)}),(31,30))[0],"unrecognized")
+        self.assertEqual(m.stats(None,(31,30))[0],"missing")
+        self.assertFalse(m.lineup({"home":{"players":[{"player":{"id":7}}]},"away":{"players":[{"player":{"id":7}}]}}))
+    def test_embedded_identity_conflicts(self):
+        ids=(1,2,3,4)
+        self.assertFalse(m.response_matches({"eventId":2},ids))
+        self.assertFalse(m.response_matches({"event":{"id":1,"awayTeam":{"id":3}}},ids))
+        self.assertTrue(m.response_matches({},ids))
+        e=event(m.DAYS[0],1)
+        e["tournament"]["category"]["sport"]={"slug":"football"}
+        self.assertIsNone(m.signature(e,m.DAYS[0]))
+        e=event(m.DAYS[0],1)
+        e["homeScore"]["period1"]=16
+        self.assertIsNone(m.signature(e,m.DAYS[0]))
+
+    def test_bad_quota_reset(self):
+        with self.assertRaises(m.Hold):
+            m.header_quota({"x-ratelimit-limit":"100","x-ratelimit-remaining":"90","x-ratelimit-reset":RESET.isoformat()},95,RESET,False)
+        with self.assertRaises(m.Hold):
+            m.header_quota({"x-ratelimit-limit":"100","x-ratelimit-remaining":"94","x-ratelimit-reset":NOW.isoformat()},95,RESET,False)
+
+
+class LocalArchive(unittest.TestCase):
+    def make(self,tmp):
+        root=Path(tmp);remote=root/"remote.git";work=root/"state"
+        def git(p,*args,authenticated=False):
+            return subprocess.run(["git","-C",str(p),*args],check=True,capture_output=True).stdout
+        git(root,"init","--bare","-q",str(remote));git(root,"init","-q","-b",m.BRANCH,str(work))
+        git(work,"remote","add","origin",str(remote));git(work,"config","user.name","Synthetic");git(work,"config","user.email","synthetic@example.invalid")
+        (work/"ledger.json").write_text("[]\n");git(work,"add","ledger.json");git(work,"commit","-qm","fixture");git(work,"push","-q","origin",m.BRANCH)
+        a=m.Archive.__new__(m.Archive);a.path=work;a.remote=str(remote)
+        a.remote_sha=lambda:git(work,"ls-remote","--heads","origin","refs/heads/"+m.BRANCH).decode().split("\t")[0]
+        return a,git,remote
+
+    def test_exact_reserve_and_receipt_one_shot(self):
+        with tempfile.TemporaryDirectory() as d:
+            a,git,_=self.make(d)
+            with patch.object(m.sport_state,"git",git):
+                proof=a.claim("2026-12-31","1")
+                self.assertEqual(git(a.path,"show","HEAD:research/sap-handball/pilot-v1.json"),proof)
+                self.assertEqual(git(a.path,"show","HEAD:research/sap-handball/claims/2026-12-31.json"),proof)
+                a.save_receipt("2026-12-31",proof,{"attempts":14})
+                self.assertEqual(git(a.path,"show","HEAD:ledger.json"),b"[]\n")
+                with self.assertRaisesRegex(m.Hold,"already-claimed"):
+                    a.claim("2027-01-01","2")
+                with self.assertRaisesRegex(m.Hold,"already-claimed"):
+                    a.save_receipt("2026-12-31",proof,{"attempts":15})
+                with self.assertRaisesRegex(m.Hold,"already-claimed"):
+                    a.append({Path("ledger.json"):b"other"})
+
+    def test_remote_advance_refuses_claim(self):
+        with tempfile.TemporaryDirectory() as d:
+            a,git,remote=self.make(d); root=Path(d); other=root/"other"
+            git(root,"clone","-q","-b",m.BRANCH,str(remote),str(other))
+            git(other,"config","user.name","Synthetic");git(other,"config","user.email","synthetic@example.invalid")
+            (other/"other").write_text("x");git(other,"add","other");git(other,"commit","-qm","concurrent");git(other,"push","-q","origin",m.BRANCH)
+            with patch.object(m.sport_state,"git",git):
+                with self.assertRaisesRegex(m.Hold,"state-advanced"):
+                    a.claim("2026-12-31","1")
+            self.assertFalse((a.path/m.ROOT).exists())
+
+
+if __name__=="__main__":
+    unittest.main()
