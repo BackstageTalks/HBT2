@@ -16,7 +16,8 @@ import sport_state
 from hbt_external_research import PrivateArchive, Hold, require, json_bytes, read_json
 
 ROOT = Path("research/sap-handball")
-BRANCH = "hbt-state"
+LIVE_BRANCH = "hbt-state"
+BRANCH = "sap-hb-pilot-state"
 DAYS = ("2026-12-05", "2026-12-19", "2026-12-20")
 BASE = "https://api.sportsapipro.com/v2/handball"
 MAX_ATTEMPTS = 14  # 1 status, 3 schedule, 4 detail + 4 stats, up to 2 lineups
@@ -267,7 +268,44 @@ def lineup(body):
 
 
 class Archive(PrivateArchive):
-    """Reuse exact private-branch verification; permit only this append-only namespace."""
+    """Dedicated, provisioned private branch; live state is provenance only."""
+    def __init__(self,path):
+        repo,token=sport_state.credentials()
+        require(repo=="BackstageTalks/hbt","wrong-private-repo")
+        sport_state.verify_private(repo,token)
+        self.repo,self.token=repo,token
+        self.path=Path(path)
+        self.remote=f"https://github.com/{repo}.git"
+        self.path.mkdir()
+        sport_state.git(self.path,"init","-q")
+        sport_state.git(self.path,"config","core.hooksPath","/dev/null")
+        sport_state.git(self.path,"remote","add","origin",self.remote)
+        expected=self.remote_sha()
+        self.live_sha=self.ref_sha(LIVE_BRANCH)
+        sport_state.git(self.path,"fetch","--depth=1","--no-tags","origin",f"refs/heads/{BRANCH}",authenticated=True)
+        require(sport_state.git(self.path,"rev-parse","FETCH_HEAD").decode().strip()==expected,"state-advanced")
+        sport_state.git(self.path,"checkout","-q","-b",BRANCH,"FETCH_HEAD")
+        self.verify_clean()
+
+    def ref_sha(self,branch):
+        require(branch in (BRANCH,LIVE_BRANCH),"invalid-branch")
+        value=sport_state.api("repos/"+self.repo+"/git/ref/heads/"+branch,self.token)["object"]["sha"]
+        require(isinstance(value,str) and re.fullmatch(r"[a-f0-9]{40}",value),"state-invalid")
+        return value
+
+    def remote_sha(self):
+        return self.ref_sha(BRANCH)
+
+    def verify_clean(self):
+        require(sport_state.git(self.path,"remote","get-url","origin").decode().strip()==self.remote and
+                sport_state.git(self.path,"branch","--show-current").decode().strip()==BRANCH and
+                not sport_state.git(self.path,"status","--porcelain","--untracked-files=all") and
+                self.head()==self.remote_sha(),"state-advanced")
+        # A dedicated empty seed + append-only research files only. Reject a
+        # mistaken branch cloned from actual HDB data.
+        paths=sport_state.git(self.path,"ls-tree","-r","--name-only","HEAD").decode().splitlines()
+        require(all(p=="README.md" or re.fullmatch(r"research/sap-handball/(?:pilot-v1\.json|(?:claims|receipts)/\d{4}-\d{2}-\d{2}\.json)",p) for p in paths),"unexpected-state-files")
+
     def safe_path(self, rel):
         require(rel.is_relative_to(ROOT) and not any(p in {"",".",".."} for p in rel.parts),"invalid-path")
         target=self.path
@@ -301,14 +339,13 @@ class Archive(PrivateArchive):
             require(sport_state.git(self.path,"show","HEAD:"+str(rel))==data,"private-readback-mismatch")
 
     def claim(self, day, run_id):
-        record=json_bytes({"day":day,"run":run_id,"max_attempts":MAX_ATTEMPTS,"hard_daily_cap":DAILY_LIMIT})
+        record=json_bytes({"day":day,"run":run_id,"max_attempts":MAX_ATTEMPTS,"hard_daily_cap":DAILY_LIMIT,"pinned_live_state_sha":self.live_sha})
         self.append({ROOT/"pilot-v1.json":record, ROOT/"claims"/(day+".json"):record})
         return record
 
     def verify_claim(self, day, record):
-        # The SAP job has independent workflow concurrency. A live HBT writer
-        # can advance the branch while we wait; never fetch/rebase/retry or
-        # contact the provider on a stale/dirty local snapshot.
+        # Only a competing pilot writer can advance this dedicated branch.
+        # Never fetch/rebase/retry or contact the provider on a stale snapshot.
         self.verify_clean()
         for rel in (ROOT/"pilot-v1.json",ROOT/"claims"/(day+".json")):
             require(sport_state.git(self.path,"show","HEAD:"+str(rel))==record,"claim-not-committed")

@@ -17,6 +17,8 @@ from pathlib import Path
 import re
 import time
 import warnings
+
+from hbt_period_enrichment import enriched, load_manifest
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -108,11 +110,21 @@ def _on_utc_day(m, day):
         return False
 
 
-def read(path):
+def read_with_duplicates(path):
     if not path.exists():
-        return {}
+        return {}, set()
+    rows, duplicates = {}, set()
     with path.open(encoding="utf-8", newline="") as source:
-        return {r["id"]: r for r in csv.DictReader(source)}
+        for row in csv.DictReader(source):
+            key = row["id"]
+            if key in rows:
+                duplicates.add(key)
+            rows[key] = row
+    return rows, duplicates
+
+
+def read(path):
+    return read_with_duplicates(path)[0]
 
 
 def corrected(rows, league, fixes):
@@ -258,15 +270,21 @@ def load(folder, now, settlement=None):
     every = {}
     path = folder / "corrections.json"
     fixes = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    period_enrichments = load_manifest(folder)
     championship = defaultdict(list)
     for path in sorted(folder.glob("*-20??.csv")):
         league = path.stem[:-5]
+        if league not in {x[2] for x in LEAGUES} - OFFICIAL:
+            continue
+        raw_rows, duplicates = read_with_duplicates(path)
+        rows = enriched(corrected(raw_rows, league, fixes), path.name, period_enrichments, now,
+                        set(fixes) | duplicates)
         if league == "wc-men" and wc_calendar():
             every.setdefault(league, {})
-            for key, entry in corrected(read(path), league, fixes).items():
+            for key, entry in rows.items():
                 championship[key].append(entry)
         elif league in {x[2] for x in LEAGUES} - OFFICIAL:
-            every.setdefault(league, {}).update(corrected(read(path), league, fixes))
+            every.setdefault(league, {}).update(rows)
     if championship:
         for key, copies in championship.items():
             resolved = copies[0] if len(copies) == 1 else _wc_duplicate(copies, now)

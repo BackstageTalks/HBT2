@@ -30,9 +30,14 @@ Cap: **14 physical attempts** (status 1, three historical UTC day schedules
 2026-12-05, 2026-12-19, 2026-12-20, up to 4 detail + 4 statistics,
 2 lineups). Both status and data attempts count. A private, exact-readback
 Git claim for the UTC day and the fixed pilot scope is committed before the
-first metered status call. Immediately before status and every subsequent
+first metered status call. The branch must be provisioned separately as an
+empty private `sap-hb-pilot-state` branch (optional README.md only); this
+workflow never creates a branch and never writes to `hbt-state`. It records
+the pinned original live `hbt-state` SHA for provenance, without using or
+copying its contents. This pilot uses source-native provider schedules only.
+Immediately before status and every subsequent
 metered call the private branch/ref, clean local snapshot and exact committed
-scope/day claim are revalidated. Concurrent state advancement, dirty state,
+scope/day claim are revalidated. Concurrent pilot-branch advancement, dirty state,
 existing claim or uncertain persistence stop without another provider
 request; no rebase, retry or force update. A separate local cap
 and verified Free 100/day provider balance/header/reset gates enforce the
@@ -54,7 +59,7 @@ inconsistent responses and native lineup availability. A missing stat is
 not zero; an available stat is not proof of predictive benefit. No raw
 response, name, IDs or key appear in public output or private receipts.
 
-Private Git writes, only if later separately run: aggregate claim/receipt
+Private Git writes, only if later separately run on the dedicated branch: aggregate claim/receipt
 files under `research/sap-handball/`, no normal state path. No data persisted
 from provider responses except aggregate reports. Before any production
 integration, separately approve the source-to-HDB strict identity bridge,
@@ -64,5 +69,5 @@ retention. A normal operating quota allocation can then use 10 bulk,
 unused when no useful gaps remain. No automatic job is added here.
 
 Offline tests include a real synthetic temporary local Git proof/receipt
-CAS, one-shot and concurrent advance rejection, bounded fake-provider
+CAS, one-shot, concurrent pilot advance rejection and ordinary live branch independence, bounded fake-provider
 transport, explicit key gates and data contradictions.

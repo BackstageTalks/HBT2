@@ -215,8 +215,8 @@ class LocalArchive(unittest.TestCase):
             return subprocess.run(["git","-C",str(p),*args],check=True,capture_output=True).stdout
         git(root,"init","--bare","-q",str(remote));git(root,"init","-q","-b",m.BRANCH,str(work))
         git(work,"remote","add","origin",str(remote));git(work,"config","user.name","Synthetic");git(work,"config","user.email","synthetic@example.invalid")
-        (work/"ledger.json").write_text("[]\n");git(work,"add","ledger.json");git(work,"commit","-qm","fixture");git(work,"push","-q","origin",m.BRANCH)
-        a=m.Archive.__new__(m.Archive);a.path=work;a.remote=str(remote)
+        (work/"README.md").write_text("isolated\n");git(work,"add","README.md");git(work,"commit","-qm","fixture");git(work,"push","-q","origin",m.BRANCH);git(work,"push","-q","origin",f"HEAD:refs/heads/{m.LIVE_BRANCH}")
+        a=m.Archive.__new__(m.Archive);a.path=work;a.remote=str(remote);a.live_sha=git(work,"rev-parse","HEAD").decode().strip()
         a.remote_sha=lambda:git(work,"ls-remote","--heads","origin","refs/heads/"+m.BRANCH).decode().split("\t")[0]
         return a,git,remote
 
@@ -228,7 +228,7 @@ class LocalArchive(unittest.TestCase):
                 self.assertEqual(git(a.path,"show","HEAD:research/sap-handball/pilot-v1.json"),proof)
                 self.assertEqual(git(a.path,"show","HEAD:research/sap-handball/claims/2026-12-31.json"),proof)
                 a.save_receipt("2026-12-31",proof,{"attempts":14})
-                self.assertEqual(git(a.path,"show","HEAD:ledger.json"),b"[]\n")
+                self.assertEqual(git(a.path,"show","HEAD:README.md"),b"isolated\n")
                 with self.assertRaisesRegex(m.Hold,"already-claimed"):
                     a.claim("2027-01-01","2")
                 with self.assertRaisesRegex(m.Hold,"already-claimed"):
@@ -252,6 +252,32 @@ class LocalArchive(unittest.TestCase):
                 (other/"other").write_text("x");git(other,"add","other");git(other,"commit","-qm","concurrent");git(other,"push","-q","origin",m.BRANCH)
                 with self.assertRaisesRegex(m.Hold,"state-advanced"):
                     a.verify_claim("2026-12-31",proof)
+
+    def test_live_state_advance_does_not_invalidate_claim_or_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            a,git,remote=self.make(d); root=Path(d); other=root/"live"
+            with patch.object(m.sport_state,"git",git):
+                proof=a.claim("2026-12-31","1")
+                git(root,"clone","-q","-b",m.LIVE_BRANCH,str(remote),str(other))
+                git(other,"config","user.name","Synthetic");git(other,"config","user.email","synthetic@example.invalid")
+                (other/"ledger.json").write_text("live update")
+                git(other,"add","ledger.json");git(other,"commit","-qm","live");git(other,"push","-q","origin",m.LIVE_BRANCH)
+                live_after=git(other,"rev-parse","HEAD")
+                a.verify_claim("2026-12-31",proof)
+                a.save_receipt("2026-12-31",proof,{"attempts":14})
+                self.assertEqual(git(other,"ls-remote","--heads","origin","refs/heads/"+m.LIVE_BRANCH).split()[0],live_after.strip())
+                self.assertNotEqual(a.head(),live_after.decode().strip())
+                self.assertNotIn(b"research/sap-handball",git(other,"ls-tree","-r","--name-only","HEAD"))
+
+    def test_wrong_seed_with_live_files_refuses_claim(self):
+        with tempfile.TemporaryDirectory() as d:
+            a,git,_=self.make(d)
+            (a.path/"ledger.json").write_text("live")
+            git(a.path,"add","ledger.json");git(a.path,"commit","-qm","wrong seed");git(a.path,"push","-q","origin",m.BRANCH)
+            with patch.object(m.sport_state,"git",git):
+                with self.assertRaisesRegex(m.Hold,"unexpected-state-files"):
+                    a.claim("2026-12-31","1")
+            self.assertFalse((a.path/m.ROOT).exists())
 
     def test_remote_advance_refuses_claim(self):
         with tempfile.TemporaryDirectory() as d:
