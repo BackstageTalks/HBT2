@@ -1,0 +1,51 @@
+name: HBT REcodeX isolated research pilot
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: Enter RECODEX HB ONE CALL PER VERIFIED ACCOUNT after separate approval
+        type: string
+        required: true
+      approved_sha:
+        description: Exact reviewed main commit SHA
+        type: string
+        required: true
+      plan_sha256:
+        description: Exact SHA256 of separately reviewed private plan (no account or match data here)
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: hbt-recodex-provider-research
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_RECODEX_PILOT_ENABLED == 'on' && inputs.approval == 'RECODEX HB ONE CALL PER VERIFIED ACCOUNT' && inputs.approved_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -m unittest -q test_hbt_recodex_pilot
+      - name: Bounded private native HB source research
+        env:
+          SPORT_SPLIT_ENABLED: ${{ vars.SPORT_SPLIT_ENABLED }}
+          HBT_RECODEX_PILOT_ENABLED: ${{ vars.HBT_RECODEX_PILOT_ENABLED }}
+          HBT_RECODEX_APPROVAL: ${{ inputs.approval }}
+          HBT_RECODEX_APPROVED_SHA: ${{ inputs.approved_sha }}
+          HBT_RECODEX_PLAN_SHA: ${{ inputs.plan_sha256 }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          RAPIDAPI_KEY_B: ${{ secrets.RAPIDAPI_KEY_B }}
+          RAPIDAPI_KEY_BT: ${{ secrets.RAPIDAPI_KEY_BT }}
+          RAPIDAPI_KEY_D: ${{ secrets.RAPIDAPI_KEY_D }}
+          RAPIDAPI_KEY_HBTBT: ${{ secrets.RAPIDAPI_KEY_HBTBT }}
+          RAPIDAPI_KEY_K: ${{ secrets.RAPIDAPI_KEY_K }}
+          RAPIDAPI_KEY_L: ${{ secrets.RAPIDAPI_KEY_L }}
+          RAPIDAPI_KEY_M: ${{ secrets.RAPIDAPI_KEY_M }}
+          RAPIDAPI_KEY_TTTBT: ${{ secrets.RAPIDAPI_KEY_TTTBT }}
+        run: python3 -m hbt_recodex_pilot
