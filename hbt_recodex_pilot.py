@@ -288,7 +288,7 @@ def comparison(values,index):
 
 class Archive:
     """Dedicated pre-provisioned private branch, immutable append + readback."""
-    def __init__(self,path):
+    def __init__(self,path,*,bootstrap=False):
         import sport_state
         self.s=sport_state
         repo,token=sport_state.credentials()
@@ -297,11 +297,23 @@ class Archive:
         self.token=token; self.repo=repo; self.path=Path(path);self.remote=f"https://github.com/{repo}.git"
         self.path.mkdir()
         self.git("init","-q");self.git("config","core.hooksPath","/dev/null");self.git("remote","add","origin",self.remote)
+        if bootstrap:
+            self.bootstrap_if_absent()
         expected=self.remote_sha()
         self.git("fetch","--depth=1","--no-tags","origin",f"refs/heads/{STATE_BRANCH}",authenticated=True)
         require(self.git("rev-parse","FETCH_HEAD").decode().strip()==expected,"state-advanced")
         self.git("checkout","-q","-b",STATE_BRANCH,"FETCH_HEAD")
         self.clean()
+    def bootstrap_if_absent(self):
+        ref=f"refs/heads/{STATE_BRANCH}"
+        # A failed query raises. Only a successful empty result permits creation.
+        if self.git("ls-remote","--heads","origin",ref,authenticated=True).strip():
+            return
+        self.git("-c","user.name=BlinQ research","-c","user.email=candidate@users.noreply.github.com",
+                 "commit","--allow-empty","-qm","Initialize isolated HB research ledger")
+        # Independent root, normal push only: concurrent creation cannot be overwritten.
+        self.git("push","-q","origin",f"HEAD:{ref}",authenticated=True)
+
     def git(self,*a,**kw): return self.s.git(self.path,*a,**kw)
     def remote_sha(self,branch=STATE_BRANCH):
         value=self.s.api("repos/"+self.repo+"/git/ref/heads/"+branch,self.token)["object"]["sha"]
@@ -320,7 +332,7 @@ class Archive:
         return target
     def append(self,rel,data):
         self.clean()
-        require(re.fullmatch(r"research/recodex-handball/(claims|receipts)/[0-9a-f]{64}\.json",str(rel)),"invalid-path")
+        require(re.fullmatch(r"research/recodex-handball/(claims|receipts|grants|results)/[0-9a-f]{64}\.json",str(rel)),"invalid-path")
         p=self.safe(rel);p.parent.mkdir(parents=True,exist_ok=True)
         with p.open("xb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
         self.git("add","--",str(rel))
@@ -381,6 +393,7 @@ class Archive:
                 # Prevent a second attempt during provider window or rolling 24 hours.
                 require(clock>=dt(old["reset"]) and clock-dt(old["claimed_at"])>=timedelta(days=1),"window-already-claimed")
     def preflight(self,rows,clock):
+        require(not any(self.load("grants")), "bulk-collector-owns-quota")
         claims=list(self.load("claims"))
         for row in rows:
             self.check_claim(row,clock,claims)

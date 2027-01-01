@@ -1,0 +1,49 @@
+name: HBT REcodeX history and daily supplement research
+on:
+  workflow_dispatch:
+    inputs:
+      history_days:
+        description: Optional space-separated historical dates
+        required: false
+        type: string
+  schedule:
+    - cron: '17 4 * * *' # Daily supplement only; gate defaults OFF
+permissions:
+  contents: read
+concurrency:
+  group: hbt-recodex-provider-research # exactly same as isolated pilot #24
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && vars.HBT_RECODEX_COLLECTION_ENABLED == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -m unittest -q test_hbt_recodex_pilot test_hbt_recodex_collect
+      - name: Research collection only; bounded private evidence
+        env:
+          HBT_RECODEX_COLLECTION_ENABLED: ${{ vars.HBT_RECODEX_COLLECTION_ENABLED }}
+          HB_HISTORY_DAYS: ${{ inputs.history_days }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          RAPIDAPI_KEY_B: ${{ secrets.RAPIDAPI_KEY_B }}
+          RAPIDAPI_KEY_BT: ${{ secrets.RAPIDAPI_KEY_BT }}
+          RAPIDAPI_KEY_D: ${{ secrets.RAPIDAPI_KEY_D }}
+          RAPIDAPI_KEY_HBTBT: ${{ secrets.RAPIDAPI_KEY_HBTBT }}
+          RAPIDAPI_KEY_K: ${{ secrets.RAPIDAPI_KEY_K }}
+          RAPIDAPI_KEY_L: ${{ secrets.RAPIDAPI_KEY_L }}
+          RAPIDAPI_KEY_M: ${{ secrets.RAPIDAPI_KEY_M }}
+          RAPIDAPI_KEY_TTTBT: ${{ secrets.RAPIDAPI_KEY_TTTBT }}
+        run: python3 -m hbt_recodex_collect
+      - name: Save private batch receipts
+        if: always()
+        env:
+          HBT_RECODEX_COLLECTION_ENABLED: ${{ vars.HBT_RECODEX_COLLECTION_ENABLED }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m hbt_recodex_collect --flush
