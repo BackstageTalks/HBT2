@@ -123,7 +123,9 @@ def run(archive,keys,run_id,save,get=fetch,clock=m.now,pause=time.sleep,limit=5,
     for alias in keys:
         m.require(alias in m.ALIASES,"invalid-alias")
         slots[alias]=q.capacity(history[alias],at.timestamp(),month)
-    order=[a for i in range(50) for a,n in slots.items() if i<n][:min(limit,len(tasks))]
+    # Small trial batches should not repeatedly give the first target to a failing key.
+    ranked=sorted(slots,key=lambda a:max((r["at"] for r in history[a] if r["count"]),default=0))
+    order=[a for i in range(50) for a in ranked if i<slots[a]][:min(limit,len(tasks))]
     m.require(order,"empty-queue-or-quota")
     rows={a:dict(at=at.timestamp(),end=at.timestamp()+7200,count=order.count(a),
                  targets=[t for k,t in zip(order,tasks) if k==a]) for a in set(order)}
@@ -165,10 +167,14 @@ def run(archive,keys,run_id,save,get=fetch,clock=m.now,pause=time.sleep,limit=5,
                 code=getattr(exc,"code",None)
                 rec["reason"]="http-"+str(code) if isinstance(code,int) else "request-failed"
                 if code in (401,403,429):
+                    try:
+                        row.update(q.window(exc.headers,clock().timestamp()))
+                    except (AttributeError,ValueError,TypeError):
+                        pass
                     row["blocked"]=row.get("reset",0)
                     if row["blocked"]<=now.timestamp():row["blocked"]=now.timestamp()+q.DAY
                     stopped.add(alias)
-                if "left" in row:row["left"]=max(0,row["left"]-1)
+                if alias not in stopped and "left" in row:row["left"]=max(0,row["left"]-1)
                 failures+=1
                 print("::warning::HB",alias,rec["reason"])
                 if failures>=3:break

@@ -80,3 +80,17 @@ class Tests(unittest.TestCase):
         archive.git=Mock(return_value=b"")
         archive.bootstrap_if_absent()
         self.assertEqual(archive.git.call_args.args,("push","-q","origin","HEAD:refs/heads/"+m.STATE_BRANCH))
+    def test_denial_uses_provider_reset(self):
+        headers={"x-ratelimit-requests-limit":"50","x-ratelimit-requests-remaining":"0",
+                 "x-ratelimit-requests-reset":"1800"}
+        res=self.execute(keys={A:"a",B:"b"},fail=m.HTTPError("url",429,"",headers,None))
+        self.assertEqual(res["accounts"][A]["blocked"],T.timestamp()+1800)
+        self.assertEqual(res["accounts"][B]["count"],1)
+        history,_=b.ledger(self.a)
+        self.assertEqual(q.capacity(history[A],T.timestamp()+1801,0),49)
+
+    def test_single_target_rotates_away_from_denied_key(self):
+        with self.assertRaises(m.Hold):
+            self.execute(fail=m.HTTPError("url",403,"",{},None))
+        result=self.execute(T+timedelta(days=1,seconds=1),keys={A:"a",B:"b"})
+        self.assertEqual(result["records"][0]["alias"],B)
