@@ -76,6 +76,8 @@ class TestEHFArchiveOverlay(unittest.TestCase):
         before = (stage._sha(raw), stage._sha(manifest))
         first = apply(fix)
         self.assertEqual((first.staged_matches, first.staged_fields), (1, 4))
+        self.assertNotIn("betdone-archive:", repr(first))
+        self.assertNotIn("overlay=", repr(first))
         self.assertEqual((first.source_rows, first.complete_before, first.complete_after), (1, 0, 1))
         item = json.loads(first.overlay)["records"][0]
         self.assertEqual(item["before"], dict.fromkeys(stage.PERIOD_FIELDS, ""))
