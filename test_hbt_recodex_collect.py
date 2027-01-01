@@ -148,3 +148,50 @@ class Tests(unittest.TestCase):
         h=headers();h["x-ratelimit-requests-limit"]="50"
         with self.assertRaises(q.Hold):q.confirmed("1",c,h,T,1,e["max_body_bytes"])
         with self.assertRaises(q.Hold):q.confirmed("1",c,headers(),T,e["max_body_bytes"]+1,e["max_body_bytes"])
+    def test_interrupt_after_attempt_record_quarantines_through_reset(self):
+        calls=[]
+        def interrupted(*args):
+            calls.append(args[1]);raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            b.run(self.a,{A:"a"},"1",plan(),lambda r:b.write(self.a,"results",r),interrupted,lambda:T,lambda _:None)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(len(self.a.data["results"][0]["records"]),1)
+        self.assertEqual(self.a.data["results"][0]["accounts"][A],[])
+        self.assertTrue(budget(self.a)["quarantine"])
+        with self.assertRaises(q.Hold):
+            b.run(self.a,{A:"a"},"2",plan(),lambda r:b.write(self.a,"results",r),
+                  lambda *_:self.fail("same-window transport"),lambda:T+timedelta(minutes=1),lambda _:None,
+                  extra=["2026-12-25"])
+        self.assertFalse(budget(self.a,T+timedelta(days=1,minutes=1))["quarantine"])
+        self.execute(T+timedelta(days=1,minutes=1),run="3")
+        self.assertFalse(any(t==calls[0] for _,t in self.calls))
+    def test_legitimate_unattempted_tail_not_quarantine(self):
+        g=q.make_grant([entitlement()],{A:"a"},T,"1",[target(1),target(2)],[],{},[])
+        b.write(self.a,"grants",g)
+        r=dict(schema=3,run="1",grant_sha=hashlib.sha256(q.canonical(g)).hexdigest(),accounts={A:[]},records=[])
+        b.write(self.a,"results",r)
+        self.assertFalse(budget(self.a)["quarantine"])
+        self.assertEqual(budget(self.a)["remaining"],48)
+    def test_content_addressed_grant_readback(self):
+        from unittest.mock import Mock
+        archive=object.__new__(m.Archive)
+        archive.clean=Mock()
+        folder=Mock();f=Mock()
+        raw=m.packed({"test":1})
+        f.name=hashlib.sha256(raw).hexdigest()+".json"
+        f.stem=f.name[:-5]
+        f.is_symlink.return_value=False
+        f.read_bytes.return_value=raw
+        folder.glob.return_value=[f]
+        archive.safe=Mock(return_value=folder)
+        self.assertEqual(list(archive.load("grants")),[{"test":1}])
+        f.read_bytes.return_value=m.packed({"test":2})
+        with self.assertRaises(m.Hold):list(archive.load("grants"))
+    def test_receipt_scope_and_attempt_order(self):
+        self.execute()
+        r=self.a.data["results"][0]
+        r["accounts"][A][0]["fingerprint"]="0"*64
+        with self.assertRaises(q.Hold):budget(self.a)
+        r["accounts"][A][0]["fingerprint"]=entitlement()["fingerprint"]
+        r["records"][0]["target"]=target(1)
+        with self.assertRaises(q.Hold):budget(self.a)

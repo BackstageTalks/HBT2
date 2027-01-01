@@ -115,19 +115,33 @@ def account_budget(e,key,now,grants,results,legacy):
                 continue
             require(r.get("schema")==3 and r.get("grant_sha")==hashlib.sha256(canonical(grant)).hexdigest(),"result-grant-mismatch")
             rows=r["accounts"].get(a["alias"])
-            require(isinstance(rows,list) and len(rows)<=n,"receipt-count-invalid")
-            # Verify ordered attempted targets and exact header chain. Unknown stops account.
+            all_records=r.get("records")
+            grant_aliases={part["alias"] for part in grant["accounts"]}
+            require(r.get("hdb_sha")==grant.get("hdb_sha") and set(r["accounts"])==grant_aliases
+                    and isinstance(all_records,list) and all(isinstance(rec,dict)
+                    and rec.get("alias") in grant_aliases for rec in all_records),"attempt-record-invalid")
+            attempted=[rec for rec in all_records if rec["alias"]==a["alias"]]
+            require(isinstance(rows,list) and 0<=len(rows)<=len(attempted)<=n
+                    and [rec.get("target") for rec in attempted]==a["targets"][:len(attempted)]
+                    and all(start<=stamp(rec["attempted_at"])<end for rec in attempted),"attempt-count-or-order-invalid")
+            # Verify exact one-to-one attempted record/receipt prefix. A crash
+            # after an attempted record but before its receipt is not a clean
+            # unattempted tail: hold that account through the verified reset.
             exp=a["expected_remaining"]; cap=a["limit"]; unknown=False
             for i,rec in enumerate(rows):
-                require(not unknown and rec["target"]==a["targets"][i],"receipt-target-invalid")
+                require(not unknown and rec["target"]==a["targets"][i] and rec.get("claim_id")==grant["run"]
+                        and rec.get("provider")==a["provider"] and rec.get("fingerprint")==a["fingerprint"]
+                        and rec.get("day_reset")==a["day_reset"]
+                        and stamp(attempted[i]["attempted_at"])<=stamp(rec["captured_at"])<end,"receipt-target-or-scope-invalid")
                 if rec["status"]=="uncertain":
                     unknown=True
                 else:
                     require(rec["status"]=="confirmed" and type(rec["limit"]) is int
                             and 0<rec["limit"]<=cap and type(rec["remaining"]) is int
                             and rec["remaining"]==min(exp,rec["limit"])-1>=0
-                            and start<=stamp(rec["captured_at"])<end,"receipt-header-invalid")
+                            and stamp(attempted[i]["attempted_at"])<=stamp(rec["captured_at"])<end,"receipt-header-invalid")
                     cap=rec["limit"];exp=rec["remaining"]
+            unknown|=len(rows)!=len(attempted)
             lower=min(lower,cap)
             if same:
                 expected=min(exp,lower)

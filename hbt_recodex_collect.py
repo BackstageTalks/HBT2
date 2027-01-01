@@ -138,7 +138,7 @@ def run(archive,keys,run_id,plan,save,get=fetch,clock=m.now,pause=time.sleep,ext
                     stopped.update(ent);break
                 t=a["targets"][i]
                 c=dict(b,reserved_bytes=e["max_billable_bytes"])
-                rec=dict(target=t,alias=alias,status="hold")
+                rec=dict(target=t,alias=alias,status="hold",attempted_at=now.isoformat())
                 result["records"].append(rec)
                 receipt=None
                 try:
@@ -164,7 +164,7 @@ def run(archive,keys,run_id,plan,save,get=fetch,clock=m.now,pause=time.sleep,ext
                             b.update(limit=receipt["limit"],expected_remaining=receipt["remaining"])
                         except Exception:receipt=None
                     if receipt is None:
-                        receipt=dict(status="uncertain",captured_at=clock().isoformat())
+                        receipt=q.uncertain(grant["run"],c,clock(),"other")
                         stopped.add(alias)
                     print("::warning::HB",alias,rec["reason"])
                 result["accounts"][alias].append(dict(receipt,target=t))
