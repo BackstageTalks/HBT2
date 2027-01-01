@@ -155,3 +155,29 @@ class Tests(unittest.TestCase):
         targets=[{"kind":"day","day":f"2026-12-{i}"} for i in (27,28,29,30)]
         parts=b.cap_assignment(p,targets,{**c1,**c2},{**s1,**s2},T)
         self.assertEqual([(r["alias"],len(ts)) for r,ts in parts],[("RAPIDAPI_KEY",2),("RAPIDAPI_KEY_B",2)])
+
+    def test_slow_reservation_blocks_transport(self):
+        for delay, expected in ((timedelta(minutes=4),0),(timedelta(minutes=9),1)):
+            with self.subTest(delay=delay):
+                r=account()
+                if not expected:
+                    r["bandwidth_window_reset"]=(T+timedelta(minutes=6)).isoformat()
+                p=checked(config(accounts=[r]))
+                calls=[];saved=[]
+                class Archive:
+                    now=T
+                    def records(self):return proof(r)
+                    def hdb_index(self,*args):return dict([gap(29),gap(30)])
+                    def reserve_bulk(self,*args):
+                        if len(calls)==expected:self.now+=delay
+                        return "x"
+                    def save(self,key,packet):saved.append(packet)
+                a=Archive()
+                def get(key,target,row,clock):
+                    calls.append(target)
+                    return None,b"",row["remaining"]-1
+                with self.assertRaisesRegex(m.Hold,"proof-or-window-stale"):
+                    b.run(p,{r["alias"]:"a"},a,get,lambda:a.now,lambda _:None)
+                self.assertEqual(len(calls),expected)
+                self.assertEqual(saved[-1]["status"],"hold")
+                self.assertFalse(saved[-1]["attempted"])

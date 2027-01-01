@@ -273,7 +273,10 @@ def run(p,keys,archive,get=m.transport,clock=m.now,pause=time.sleep,audit=None):
             try:
                 pause(0.35)
                 before=clock()
-                m.require(before<m.dt(row["reset"])-timedelta(minutes=1) and (used>0 or timedelta(0)<=before-m.dt(row["verified_at"])<=MAX_PROOF_AGE),"proof-or-window-stale")
+                m.require(now<=before<m.dt(row["reset"])-timedelta(minutes=1)
+                          and before<m.dt(row["bandwidth_window_reset"])-timedelta(minutes=2)
+                          and (timedelta(0)<=before-m.dt(w["captured_at"])<=timedelta(minutes=8)
+                               if used else timedelta(0)<=before-m.dt(row["verified_at"])<=MAX_PROOF_AGE),"proof-or-window-stale")
                 packet["attempted"]=True;totals["attempts"]+=1;w["used"]+=1
                 body,raw,left=get(keys[row["alias"]],target,row,before)
                 m.require(left==row["remaining"]-1,"quota-delta-unverified")
@@ -299,6 +302,7 @@ def run(p,keys,archive,get=m.transport,clock=m.now,pause=time.sleep,audit=None):
                 raise
             archive.save(claim,packet)
             row["remaining"]=left
+            w["captured_at"]=packet["captured_at"]
             totals["saved_receipts"]+=1
             if target["kind"] in ("day","detail"):
                 totals["completed"]+=len(values);totals["halves"]+=sum(v.get("first") is not None for v in values)
