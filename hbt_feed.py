@@ -19,6 +19,7 @@ import time
 import warnings
 
 from hbt_period_enrichment import enriched, load_manifest
+from hbt_corrected_periods import enrich_corrected, load_verified
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -271,14 +272,16 @@ def load(folder, now, settlement=None):
     path = folder / "corrections.json"
     fixes = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     period_enrichments = load_manifest(folder)
+    corrected_periods = load_verified(folder, os.environ.get("HBT_CORRECTED_PERIODS_ENABLED") == "on")
     championship = defaultdict(list)
     for path in sorted(folder.glob("*-20??.csv")):
         league = path.stem[:-5]
         if league not in {x[2] for x in LEAGUES} - OFFICIAL:
             continue
         raw_rows, duplicates = read_with_duplicates(path)
-        rows = enriched(corrected(raw_rows, league, fixes), path.name, period_enrichments, now,
-                        set(fixes) | duplicates)
+        fixed = corrected(raw_rows, league, fixes)
+        fixed = enrich_corrected(raw_rows, fixed, path.name, league, fixes, corrected_periods, now, duplicates)
+        rows = enriched(fixed, path.name, period_enrichments, now, set(fixes) | duplicates)
         if league == "wc-men" and wc_calendar():
             every.setdefault(league, {})
             for key, entry in rows.items():
