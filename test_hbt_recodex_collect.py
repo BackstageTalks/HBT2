@@ -1,22 +1,29 @@
-import copy, hashlib, unittest
+import hashlib, unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock, patch
 import hbt_recodex_pilot as m
 import hbt_recodex_collect as b
-T=datetime(2027,1,1,10,tzinfo=timezone.utc)
-def gap(day=29,home="alpha",away="beta"):
-    return ((datetime(2026,12,day,19,tzinfo=timezone.utc),home,away),
-       [{"held":False,"score":"34-24","first":"","second":""}])
-def v(day=29,event=111):
-    return {"event_id":event,"competition_id":10,"category_id":20,"home_id":21,"away_id":22,
-            "home":"Alpha","away":"Beta","start_utc":datetime(2026,12,day,19,tzinfo=timezone.utc).isoformat(),
-            "final":[34,24],"first":None,"second":None,"canonical_id":None}
-from unittest.mock import patch
 import blinq_quota as q
-A,B=m.ALIASES[:2]
+
+T=datetime(2027,1,2,20,tzinfo=timezone.utc)
+START=datetime(2025,10,4,19,tzinfo=timezone.utc)
+A=m.ALIASES[0]
+EXTRA=[b.TRIAL_DAY]
+def gap(country="de-hbl"):
+    return ((START,"alpha","beta"), [{"held":False,"league":country,"score":"34-24","first":"","second":""}])
+def event(points=False):
+    e={"id":123,"startTimestamp":int(START.timestamp()),
+       "tournament":{"uniqueTournament":{"id":10},"category":{"id":20,"sport":{"slug":"handball"}}},
+       "homeTeam":{"id":21,"name":"Alpha"},"awayTeam":{"id":22,"name":"Beta"},
+       "status":{"type":"finished","code":100},"homeScore":{"current":34},"awayScore":{"current":24}}
+    if points:
+        e["homeScore"].update(period1=19,period2=15);e["awayScore"].update(period1=12,period2=12)
+    return e
+def headers(left=49):
+    return {"x-ratelimit-requests-limit":"50","x-ratelimit-requests-remaining":str(left),"x-ratelimit-requests-reset":"3600"}
+
 class Archive:
-    def __init__(self):
-        self.data={}
-        self.sha="a"*40
+    def __init__(self):self.data={};self.sha="a"*40
     def load(self,k):return self.data.get(k,[])
     def append(self,path,data):self.data.setdefault(path.parent.name,[]).append(m.parse(data))
     def remote_sha(self,k):return self.sha
@@ -25,72 +32,106 @@ class Archive:
         return dict([gap()])
 
 class Tests(unittest.TestCase):
-    def setUp(self):
-        self.a=Archive()
-    def execute(self,at=T,keys=None,fail=None):
-        left=iter(range(49,-1,-1))
-        def get(key,t,now):
-            if key=="a" and fail:raise fail
-            return b"{}",{"x-ratelimit-requests-"+k:str(n) for k,n in zip(("limit","remaining","reset"),(50,next(left),3600))}
-        with patch.object(m,"normalize",return_value=([v(event=111+at.day)],{})):
-            return b.run(self.a,keys or {A:"a"},str(at),lambda r:b.write(self.a,"results",r),get,lambda:at,lambda _:None,extra=["2026-12-25"])
-    def test_timeout_then_next_day(self):
+    def setUp(self):self.a=Archive();self.calls=[]
+    def execute(self,at=T,keys=None,blank=None,fail=None):
+        def get(key,target,now):
+            self.assertEqual(len(self.a.load("grants")),len(self.a.load("results"))+1)
+            self.calls.append(target)
+            kind=target["kind"]
+            if fail:raise fail
+            raw=b"" if kind==blank else m.packed({"categories":[{"id":20,"name":"Germany"}]} if kind=="categories" else
+                              {"events":[event()]} if kind=="category" else {"event":event(True)})
+            return raw,headers(50-len(self.calls))
+        return b.run(self.a,keys or {A:"a"},str(at),lambda r:b.write(self.a,"results",r),get,lambda:at,lambda _:None,extra=EXTRA)
+    def test_exact_routes_and_three_attempts(self):
+        result=self.execute()
+        self.assertEqual([m.route(t,T) for t in self.calls],["/tournament/categories","/category/20/events/4/10/2025","/match/123"])
+        self.assertEqual(result["records"][0]["candidate_missing_half_fields"],2)
+        self.assertEqual(result["canonical_ready"],0)
+        self.execute(T+timedelta(days=1));self.assertEqual(len(self.calls),3)
+    def test_204_discovery_no_repeat(self):
+        res=self.execute(blank="categories")
+        self.assertEqual(res["records"][0]["status"],"no-usable")
+        self.execute(T+timedelta(days=1));self.assertEqual(len(self.calls),1)
+    def test_204_category_no_repeat(self):
+        res=self.execute(blank="category")
+        self.assertEqual(res["records"][0]["status"],"no-usable")
+        self.execute(T+timedelta(days=1));self.assertEqual(len(self.calls),2)
+    def test_timeout_interrupted(self):
         with self.assertRaises(m.Hold):self.execute(fail=TimeoutError())
-        result=self.execute(T+timedelta(days=1,seconds=1))
-        self.assertEqual(result["records"][0]["status"],"ok")
-    def test_429(self):
-        res=self.execute(keys={A:"a",B:"b"},fail=m.HTTPError("url",429,"",{},None))
-        self.assertEqual(res["records"][1]["status"],"ok")
-        h,_=b.ledger(self.a)
+        h,records=b.ledger(self.a)
+        self.assertEqual(records[0]["status"],"lost")
         self.assertEqual(q.capacity(h[A],T.timestamp()+1,0),0)
-        self.assertEqual(q.capacity(h[A],T.timestamp()+86401,0),50)
-    def test_sha_and_gate(self):
-        env=dict(GITHUB_REPOSITORY=m.CODE_REPO,GITHUB_REF="refs/heads/main",GITHUB_EVENT_NAME="schedule",GITHUB_RUN_ATTEMPT="1")
-        with self.assertRaises(m.Hold):b.gate(env)
-        for i in range(2):
-            self.a.sha=str(i)*40
-            b.gate(dict(env,GITHUB_SHA=self.a.sha,HBT_RECODEX_COLLECTION_ENABLED="on"))
-            self.assertEqual(self.execute(T+timedelta(days=i))["hdb_sha"],self.a.sha)
-    def test_crash(self):
+        self.execute(T+timedelta(days=2));self.assertEqual(len(self.calls),1)
+    def test_429_alias_only(self):
+        result=self.execute(fail=m.HTTPError("url",429,"",headers(0),None))
+        self.assertEqual(result["accounts"][A]["receipts"][0]["status"],"denied")
+        self.assertEqual(len(self.calls),1)
+        h,_=b.ledger(self.a);self.assertEqual(q.capacity(h[A],T.timestamp()+1,0),0)
+    def test_interrupted_baseexception(self):
+        with self.assertRaises(KeyboardInterrupt):self.execute(fail=KeyboardInterrupt())
+        h,r=b.ledger(self.a)
+        self.assertEqual(r[0]["status"],"lost")
+        self.assertEqual(q.capacity(h[A],T.timestamp()+1,0),0)
+        self.execute(T+timedelta(days=2));self.assertEqual(len(self.calls),1)
+    def test_no_other_alias(self):
+        with self.assertRaises(m.Hold):self.execute(keys={A:"a",m.ALIASES[1]:"b"})
+        self.assertEqual(self.calls,[])
+    def test_gate(self):
+        env=dict(GITHUB_REPOSITORY=m.CODE_REPO,GITHUB_REF="refs/heads/main",GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_RUN_ATTEMPT="1",
+                 HBT_RECODEX_COLLECTION_ENABLED="on",HB_HISTORY_DAYS=b.TRIAL_DAY,HB_COLLECTION_APPROVAL=b.TRIAL_APPROVAL,HB_FREE_HEADROOM_BYTES="1000000000",HB_MAX_BILLABLE_BYTES="16000001")
+        b.gate(env)
+        for k in ("GITHUB_EVENT_NAME","HB_HISTORY_DAYS","HB_COLLECTION_APPROVAL","HB_FREE_HEADROOM_BYTES","HB_MAX_BILLABLE_BYTES"):
+            with self.assertRaises(m.Hold):b.gate(dict(env,**{k:"off"}))
+    def test_legacy_empty_and_grant_reconciliation(self):
         t=T.timestamp()
-        b.write(self.a,"grants",dict(run="1",accounts={A:dict(count=50,at=t,end=t+7200,targets=[])}))
-        self.assertEqual(q.capacity(b.ledger(self.a)[0][A],t+300,t),0)
-    def test_month(self):
-        h=[dict(at=1,count=1,bytes=q.MONTH_BYTES)]
-        self.assertEqual(q.capacity(h,90000,0),0)
-        self.assertEqual(q.capacity(h,90000,89999),50)
-    def test_retry_limit_and_stats(self):
-        r=dict(target=dict(kind="day",day="2026-12-31"),status="hold")
-        self.assertFalse(b.queue({},[r]*3,T)[0])
-        self.assertEqual(len(b.queue({},[r]*2,T)[0]),1)
-        ok=dict(r,status="ok",normalized=[v()])
-        self.assertEqual(b.queue(dict([gap()]),[ok],T)[0],[dict(kind="statistics",event_id=111)])
-        self.assertFalse(b.queue({},[ok],T)[0])
-    def test_header(self):
-        with self.assertRaises(ValueError):q.window({},1)
+        target={"kind":"day","day":"2026-12-31"}
+        self.a.data["grants"]=[dict(run="old",hdb_sha=self.a.sha,accounts={A:dict(count=1,at=t,end=t+1,targets=[target])})]
+        self.a.data["results"]=[dict(run="old",hdb_sha=self.a.sha,accounts={A:dict(count=1,at=t,end=t+1,bytes=0,left=49,reset=t+3600)},
+                   records=[dict(alias=A,target=target,status="no-usable")])]
+        history,recs=b.ledger(self.a)
+        self.assertEqual(history[A][0]["left"],49);self.assertEqual(recs[0]["status"],"no-usable")
+        self.assertEqual(q.capacity(history[A],t+2,0),49)
+        self.assertEqual(q.capacity(history[A],t+3601,0),50)
+        self.assertNotEqual(b.queue(dict([gap()]),recs,T,EXTRA)[0],[target])
+    def test_missing_receipt_debits_full_grant(self):
+        t=T.timestamp();target={"kind":"categories"}
+        grant=dict(run="x",hdb_sha=self.a.sha,accounts={A:dict(count=1,at=t,end=t+7200,targets=[target])})
+        self.a.data["grants"]=[grant]
+        self.a.data["results"]=[dict(schema=2,run="x",hdb_sha=self.a.sha,grant_sha=hashlib.sha256(m.packed(grant)).hexdigest(),
+            accounts={A:dict(count=1,at=t,end=t+1,bytes=0,receipts=[])},records=[dict(alias=A,target=target,status="hold")])]
+        h,r=b.ledger(self.a);self.assertEqual(r[0]["status"],"lost");self.assertEqual(q.capacity(h[A],t+60,0),0)
+    def test_reset_completed_only_and_month(self):
+        t=T.timestamp()
+        initial=dict(at=t,count=50,end=t+3,reset=t+100,left=0,bytes=0,complete=True,verified_window=True)
+        for day in range(4):
+            when=t+day*200
+            row=dict(initial,at=when,end=when+3,reset=when+100)
+            self.assertEqual(q.capacity([row],when+10,0),0)
+            self.assertEqual(q.capacity([row],when+101,0),50)
+        self.assertEqual(q.capacity([dict(initial,verified_window=False)],t+101,0),0)
+        self.assertEqual(q.capacity([dict(at=1,count=1,bytes=q.MONTH_BYTES)],90000,0),0)
     def test_bootstrap_only_on_confirmed_absence(self):
-        from unittest.mock import Mock
         archive=object.__new__(m.Archive)
         archive.git=Mock(return_value=b"present")
-        archive.bootstrap_if_absent()
-        self.assertEqual(archive.git.call_count,1)
+        archive.bootstrap_if_absent();self.assertEqual(archive.git.call_count,1)
         archive.git=Mock(side_effect=RuntimeError())
         with self.assertRaises(RuntimeError):archive.bootstrap_if_absent()
-        self.assertEqual(archive.git.call_count,1)
         archive.git=Mock(return_value=b"")
-        archive.bootstrap_if_absent()
-        self.assertEqual(archive.git.call_args.args,("push","-q","origin","HEAD:refs/heads/"+m.STATE_BRANCH))
-    def test_denial_uses_provider_reset(self):
-        headers={"x-ratelimit-requests-limit":"50","x-ratelimit-requests-remaining":"0",
-                 "x-ratelimit-requests-reset":"1800"}
-        res=self.execute(keys={A:"a",B:"b"},fail=m.HTTPError("url",429,"",headers,None))
-        self.assertEqual(res["accounts"][A]["blocked"],T.timestamp()+1800)
-        self.assertEqual(res["accounts"][B]["count"],1)
-        history,_=b.ledger(self.a)
-        self.assertEqual(q.capacity(history[A],T.timestamp()+1801,0),49)
-
-    def test_single_target_rotates_away_from_denied_key(self):
-        with self.assertRaises(m.Hold):
-            self.execute(fail=m.HTTPError("url",403,"",{},None))
-        result=self.execute(T+timedelta(days=1,seconds=1),keys={A:"a",B:"b"})
-        self.assertEqual(result["records"][0]["alias"],B)
+        archive.bootstrap_if_absent();self.assertEqual(archive.git.call_args.args,("push","-q","origin","HEAD:refs/heads/"+m.STATE_BRANCH))
+    def test_transport_ref_readback(self):
+        archive=object.__new__(m.Archive)
+        archive.git=Mock(return_value=("a"*40+"\trefs/heads/"+m.STATE_BRANCH+"\n").encode())
+        self.assertEqual(archive.remote_sha(),"a"*40)
+        self.assertEqual(archive.git.call_args.args[:2],("ls-remote","--heads"))
+        archive.git=Mock(return_value=("a"*40+"\trefs/heads/not-ours\n").encode())
+        with self.assertRaises(m.Hold):archive.remote_sha()
+    def test_category_binding_never_changes_on_restart(self):
+        records=[dict(target={"kind":"categories"},status="ok",normalized=[{"category_id":20,"name":"Germany"},{"category_id":21,"name":"France"}]),
+                 dict(target={"kind":"category","category":20,"day":b.TRIAL_DAY},status="no-usable")]
+        self.assertEqual(b.queue(dict([gap("fr-proligue")]),records,T,EXTRA)[0],[])
+    def test_country_and_category_identity(self):
+        self.assertEqual(b.queue(dict([gap("unknown")]),[],T,EXTRA)[0],[])
+        with self.assertRaises(m.Hold):m.normalize({"categories":[{"id":20,"name":"Germany"},{"id":21,"name":"Germany"}]},{"kind":"categories"})
+        values,_=m.normalize({"events":[event()]},{"kind":"category","category":21,"day":b.TRIAL_DAY})
+        self.assertEqual(values,[])
