@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && vars.HBT_RECODEX_COLLECTION_ENABLED == 'on'
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && vars.HBT_RECODEX_COLLECTION_ENABLED == 'on' && vars.HBT_RECODEX_PILOT_ENABLED != 'on' && vars.HBT_RECODEX_COLLECTION_APPROVED_SHA == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -27,6 +27,9 @@ jobs:
       - name: Research collection only; bounded private evidence
         env:
           HBT_RECODEX_COLLECTION_ENABLED: ${{ vars.HBT_RECODEX_COLLECTION_ENABLED }}
+          HBT_RECODEX_PILOT_ENABLED: ${{ vars.HBT_RECODEX_PILOT_ENABLED }}
+          HBT_RECODEX_COLLECTION_APPROVED_SHA: ${{ vars.HBT_RECODEX_COLLECTION_APPROVED_SHA }}
+          HBT_RECODEX_COLLECTION_PLAN_SHA: ${{ vars.HBT_RECODEX_COLLECTION_PLAN_SHA }}
           HB_HISTORY_DAYS: ${{ inputs.history_days }}
           DATA_REPO: ${{ vars.DATA_REPO }}
           SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
@@ -44,6 +47,9 @@ jobs:
         if: always()
         env:
           HBT_RECODEX_COLLECTION_ENABLED: ${{ vars.HBT_RECODEX_COLLECTION_ENABLED }}
+          HBT_RECODEX_PILOT_ENABLED: ${{ vars.HBT_RECODEX_PILOT_ENABLED }}
+          HBT_RECODEX_COLLECTION_APPROVED_SHA: ${{ vars.HBT_RECODEX_COLLECTION_APPROVED_SHA }}
+          HBT_RECODEX_COLLECTION_PLAN_SHA: ${{ vars.HBT_RECODEX_COLLECTION_PLAN_SHA }}
           DATA_REPO: ${{ vars.DATA_REPO }}
           SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
         run: python3 -m hbt_recodex_collect --flush
