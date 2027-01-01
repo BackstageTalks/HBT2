@@ -189,7 +189,7 @@ def main():
     flush="--flush" in sys.argv
     if flush and not path.exists():return
     with tempfile.TemporaryDirectory() as folder:
-        archive=m.Archive(Path(folder)/"state")
+        archive=m.Archive(Path(folder)/"state",bootstrap=not flush)
         if flush:
             write(archive,"results",m.parse(path.read_bytes()))
             return

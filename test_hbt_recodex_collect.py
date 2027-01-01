@@ -68,3 +68,15 @@ class Tests(unittest.TestCase):
         self.assertFalse(b.queue({},[ok],T)[0])
     def test_header(self):
         with self.assertRaises(ValueError):q.window({},1)
+    def test_bootstrap_only_on_confirmed_absence(self):
+        from unittest.mock import Mock
+        archive=object.__new__(m.Archive)
+        archive.git=Mock(return_value=b"present")
+        archive.bootstrap_if_absent()
+        self.assertEqual(archive.git.call_count,1)
+        archive.git=Mock(side_effect=RuntimeError())
+        with self.assertRaises(RuntimeError):archive.bootstrap_if_absent()
+        self.assertEqual(archive.git.call_count,1)
+        archive.git=Mock(return_value=b"")
+        archive.bootstrap_if_absent()
+        self.assertEqual(archive.git.call_args.args,("push","-q","origin","HEAD:refs/heads/"+m.STATE_BRANCH))
