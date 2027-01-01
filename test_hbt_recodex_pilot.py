@@ -6,7 +6,7 @@ import hbt_recodex_pilot as m
 T=datetime(2027,1,1,10,tzinfo=timezone.utc)
 def row(alias="RAPIDAPI_KEY", day="2026-12-19",account="account01"):
     return {"alias":alias,"account":account,"remaining":50,"reset":(T+timedelta(hours=12)).isoformat(),
-            "bandwidth_free_bytes":2_000_000_000,"target":{"kind":"day","day":day}}
+            "bandwidth_free_bytes":2_000_000_000,"target":{"kind":"category","category":20,"day":day}}
 def p(rows=None):
     return {"verified_at":T.isoformat(),"free_hard_cap":50,"no_paid":True,"no_shared_consumer":True,
             "independent_accounts":True,"phase":"discovery","hdb_sha":"b"*40,"approved_rows":rows or [row()]}
@@ -48,9 +48,9 @@ class TestPilot(unittest.TestCase):
             b=p();b["approved_rows"][0][k]=v
             with self.assertRaises(m.Hold): valid_plan(b)
     def test_routes(self):
-        self.assertEqual(m.route(row()["target"],T),"/matches/19/12/2026")
+        self.assertEqual(m.route(row()["target"],T),"/category/20/events/19/12/2026")
         self.assertEqual(m.route({"kind":"statistics","event_id":123},T),"/match/123/statistics")
-        for t in ({"kind":"day","day":"2027-01-01"},{"kind":"detail","event_id":"123"},{"kind":"day","day":"2026-01-01","host":"other"}):
+        for t in ({"kind":"day","day":"2026-12-19"},{"kind":"category","category":20,"day":"2027-01-01"},{"kind":"detail","event_id":"123"},{"kind":"day","day":"2026-01-01","host":"other"}):
             with self.assertRaises(m.Hold):m.route(t,T)
     def test_phase(self):
         b=p(); b["approved_rows"][0]["target"]={"kind":"statistics","event_id":123}

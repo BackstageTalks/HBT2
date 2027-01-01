@@ -21,6 +21,12 @@ def window(headers, now):
     return dict(reset=reset, left=left)
 
 
+def active_debit(row, now):
+    end = row.get("end", row["at"])
+    reset_done = row.get("complete") is True and row.get("verified_window") is True and 0 < row.get("reset",0) <= now and end <= now
+    return end > now - DAY and not reset_done
+
+
 def capacity(history, now, month_start, reserve_bytes=MAX_BODY):
     """Unfinished runs retain their entire grant. Never infer extra credit from reset."""
     rolling = billed = 0
@@ -30,7 +36,10 @@ def capacity(history, now, month_start, reserve_bytes=MAX_BODY):
         if type(count) is not int or not 0 <= count <= CAP or row["at"] > now:
             raise ValueError("invalid-debit")
         end = row.get("end", row["at"])
-        if end > now - DAY:
+        # Only a fully reconciled completed grant with a proven header reset
+        # can expire before its conservative rolling-day debit.
+        reset_done = row.get("complete") is True and row.get("verified_window") is True and 0 < row.get("reset",0) <= now and end <= now
+        if active_debit(row,now):
             rolling += count
         if end >= month_start:
             size = row.get("bytes", count * reserve_bytes)
@@ -39,10 +48,11 @@ def capacity(history, now, month_start, reserve_bytes=MAX_BODY):
             billed += size
         if row.get("blocked", 0) > now:
             return 0
-        if end > now - DAY:
+        if active_debit(row,now):
             left = max(0, left-count)
         if row.get("reset", 0) > now:
             left = min(left, row["left"])
-        elif row.get("reset") and end <= now:
-            left = CAP
+        elif reset_done:
+            # Never erase another still-unexpired reservation from rolling.
+            left = min(left, CAP-rolling)
     return max(0, min(CAP-rolling, left, (MONTH_BYTES-billed)//reserve_bytes))

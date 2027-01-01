@@ -84,18 +84,16 @@ def plan(env, clock, payload):
         require(timedelta(minutes=2)<reset-clock<=timedelta(days=1),"invalid-reset-window")
         target=r["target"]
         path=route(target,clock)
-        require(path not in targets and ((p["phase"]=="discovery" and target["kind"]=="day") or (p["phase"]=="native-detail" and target["kind"] in ("detail","statistics","lineups"))),"duplicate-or-unapproved-route")
+        require(path not in targets and ((p["phase"]=="discovery" and target["kind"]=="category") or (p["phase"]=="native-detail" and target["kind"] in ("detail","statistics","lineups"))),"duplicate-or-unapproved-route")
         targets.add(path)
     return p
 
 def route(target,clock):
     require(isinstance(target,dict),"invalid-target")
     kind=target.get("kind")
-    if kind=="day":
-        require(set(target)=={"kind","day"},"invalid-target")
-        d=day(target["day"])
-        require(date(2020,1,1)<=d<clock.date(),"invalid-day")
-        return f"/matches/{d.day}/{d.month}/{d.year}"
+    if kind=="categories":
+        require(set(target)=={"kind"},"invalid-target")
+        return "/tournament/categories"
     if kind=="category":
         require(set(target)=={"kind","category","day"} and native(target["category"]),"invalid-target")
         d=day(target["day"])
@@ -235,6 +233,13 @@ def verify_detail(body,prior):
 def normalize(body,target,prior=None):
     if body is None: return [],Counter({"no_data":1})
     kind=target["kind"]; held=Counter()
+    if kind=="categories":
+        require(isinstance(body,dict) and isinstance(body.get("categories"),list),"categories-shape")
+        rows=body["categories"]
+        ids=Counter(obj(r).get("id") for r in rows if native(obj(r).get("id")))
+        names=Counter(norm(obj(r).get("name")) for r in rows)
+        require(all(native(obj(r).get("id")) and clean_text(obj(r).get("name")) and ids[r["id"]]==1 and names[norm(r["name"])]==1 for r in rows),"ambiguous-category")
+        return [{"category_id":r["id"],"name":r["name"]} for r in rows],held
     if kind in ("day","category","tournament"):
         require(isinstance(body.get("events"),list),"events-shape")
         require(not body.get("hasMore") and body.get("hasNextPage") is not True,"partial-page")
@@ -316,7 +321,11 @@ class Archive:
 
     def git(self,*a,**kw): return self.s.git(self.path,*a,**kw)
     def remote_sha(self,branch=STATE_BRANCH):
-        value=self.s.api("repos/"+self.repo+"/git/ref/heads/"+branch,self.token)["object"]["sha"]
+        # Git transport is authoritative for the ref just pushed; REST can lag.
+        expected=f"refs/heads/{branch}"
+        lines=self.git("ls-remote","--heads","origin",expected,authenticated=True).decode().splitlines()
+        require(len(lines)==1 and len(lines[0].split())==2 and lines[0].split()[1]==expected,"state-invalid")
+        value=lines[0].split()[0]
         require(isinstance(value,str) and SHA.fullmatch(value),"state-invalid")
         return value
     def clean(self):
@@ -334,6 +343,9 @@ class Archive:
         self.clean()
         require(re.fullmatch(r"research/recodex-handball/(claims|receipts|grants|results)/[0-9a-f]{64}\.json",str(rel)),"invalid-path")
         p=self.safe(rel);p.parent.mkdir(parents=True,exist_ok=True)
+        if p.exists():
+            require(p.is_file() and p.read_bytes()==data and self.git("show","HEAD:"+str(rel))==data,"private-readback-mismatch")
+            return
         with p.open("xb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
         self.git("add","--",str(rel))
         require(self.git("diff","--cached","--name-status","-z")==b"A\0"+str(rel).encode()+b"\0","unexpected-state-files")
@@ -364,7 +376,7 @@ class Archive:
                 except Hold: continue
                 h,a=norm(r.get("home")),norm(r.get("away"))
                 if not h or not a or h==a or not r.get("id"): continue
-                rows.append(((t,h,a),r))
+                rows.append(((t,h,a),dict(r,league=Path(path).stem[:-5])))
         ids=Counter(r["id"] for _,r in rows)
         index={}
         for key,r in rows:
@@ -384,7 +396,10 @@ class Archive:
         d=self.safe(ROOT/folder)
         for f in sorted(d.glob("*.json")):
             require(re.fullmatch(r"[0-9a-f]{64}\.json",f.name) and not f.is_symlink(),"unexpected-state-files")
-            yield parse(f.read_bytes())
+            raw=f.read_bytes()
+            if folder in ("grants","results"):
+                require(f.stem==hashlib.sha256(raw).hexdigest(),"state-digest-mismatch")
+            yield parse(raw)
     def check_claim(self,row,clock,claims):
         for old in claims:
             require(isinstance(old,dict),"invalid-claim")
@@ -452,7 +467,7 @@ def run(p,keys,archive,get=transport,clock=now,audit=None):
                         continue
                     fresh.append(value);seen.add(value["event_id"])
                 values=fresh
-            matches,cells=comparison(values,index) if target["kind"] in ("day","category","tournament","detail") else ({},0)
+            matches,cells=comparison(values,index) if target["kind"] in ("category","tournament","detail") else ({},0)
             packet.update(status="ok" if values else "no-usable",normalized=values,held=dict(held),hdb_sha=p["hdb_sha"],comparison=matches,candidate_missing_half_fields=cells,source_sha256=hashlib.sha256(raw).hexdigest(),
                           source_bytes=len(raw),remaining_after=left,captured_at=iso(clock()))
         except Exception as exc:
