@@ -320,7 +320,7 @@ class Archive:
         return target
     def append(self,rel,data):
         self.clean()
-        require(re.fullmatch(r"research/recodex-handball/(claims|receipts)/[0-9a-f]{64}\.json",str(rel)),"invalid-path")
+        require(re.fullmatch(r"research/recodex-handball/(claims|receipts|grants|results)/[0-9a-f]{64}\.json",str(rel)),"invalid-path")
         p=self.safe(rel);p.parent.mkdir(parents=True,exist_ok=True)
         with p.open("xb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
         self.git("add","--",str(rel))
@@ -381,6 +381,7 @@ class Archive:
                 # Prevent a second attempt during provider window or rolling 24 hours.
                 require(clock>=dt(old["reset"]) and clock-dt(old["claimed_at"])>=timedelta(days=1),"window-already-claimed")
     def preflight(self,rows,clock):
+        require(not any(self.load("grants")), "bulk-collector-owns-quota")
         claims=list(self.load("claims"))
         for row in rows:
             self.check_claim(row,clock,claims)
