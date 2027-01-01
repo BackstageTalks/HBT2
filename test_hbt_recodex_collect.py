@@ -130,6 +130,11 @@ class Tests(unittest.TestCase):
         records=[dict(target={"kind":"categories"},status="ok",normalized=[{"category_id":20,"name":"Germany"},{"category_id":21,"name":"France"}]),
                  dict(target={"kind":"category","category":20,"day":b.TRIAL_DAY},status="no-usable")]
         self.assertEqual(b.queue(dict([gap("fr-proligue")]),records,T,EXTRA)[0],[])
+    def test_comparison_country_is_proven(self):
+        records=[dict(target={"kind":"categories"},status="ok",normalized=[{"category_id":20,"name":"Germany"}])]
+        self.assertEqual(b.category_index(dict([gap("fr-proligue")]),records,20),{})
+        self.assertEqual(b.category_index(dict([gap()]),records,20),dict([gap()]))
+        with self.assertRaises(m.Hold):b.category_index(dict([gap()]),records,21)
     def test_country_and_category_identity(self):
         self.assertEqual(b.queue(dict([gap("unknown")]),[],T,EXTRA)[0],[])
         with self.assertRaises(m.Hold):m.normalize({"categories":[{"id":20,"name":"Germany"},{"id":21,"name":"Germany"}]},{"kind":"categories"})

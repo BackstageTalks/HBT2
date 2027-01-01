@@ -89,6 +89,17 @@ def fetch(key,target,at):
         return raw,res.headers
 
 
+def category_index(index,records,category_id):
+    """Only the exact persisted provider country binding, never another league."""
+    names=[c.get("name") for r in records if r.get("target")=={"kind":"categories"} and r.get("status")=="ok"
+           for c in r.get("normalized",[]) if c.get("category_id")==category_id]
+    m.require(len(names)==1,"category-binding-unproved")
+    countries=[country for country in COUNTRY.values() if m.norm(country)==m.norm(names[0])]
+    m.require(len(countries)==1,"category-country-unproved")
+    return {k:rows for k,rows in index.items() if len(rows)==1 and
+            COUNTRY.get(rows[0].get("league","").split("-")[0])==countries[0]}
+
+
 def queue(index,records,at,extra=()):
     """One deterministic next target; a received empty result is terminal."""
     m.require(list(extra)==[TRIAL_DAY] and m.day(TRIAL_DAY)<at.date(),"unapproved-trial-day")
@@ -237,7 +248,8 @@ def run(archive,keys,run_id,save,get=fetch,clock=m.now,pause=time.sleep,limit=5,
             rec.update(status="ok" if normalized else "no-usable",normalized=normalized,held=dict(held))
             if target["kind"]!="categories":
                 source_rows+=len(normalized)
-                comparison,cells=m.comparison(normalized,index)
+                category_id=target["category"] if target["kind"]=="category" else prior[target["event_id"]]["category_id"]
+                comparison,cells=m.comparison(normalized,category_index(index,records,category_id))
                 rec.update(comparison=comparison,candidate_missing_half_fields=cells)
                 values+=cells
             failures=0
