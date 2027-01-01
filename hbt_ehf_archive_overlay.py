@@ -11,7 +11,7 @@ import io
 import json
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 ZIP_SHA = "298899b6a6343153cfa1f088a1881bc78682d603bf51b31e18ad256230cc0e50"
 CSV_SHA = "c4175194ad85982cc9877ef2e5aba6e0f9bd7bfb4f2e690e643538ffba322d4e"
@@ -32,7 +32,7 @@ IDENTITY_FIELDS = {
 @dataclass(frozen=True)
 class Stage:
     # Private bytes; do not print or publish in any public report/log.
-    overlay: bytes | None
+    overlay: bytes | None = field(repr=False)
     status: str
     staged_matches: int
     staged_fields: int
