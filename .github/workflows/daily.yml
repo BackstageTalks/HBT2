@@ -38,7 +38,6 @@ jobs:
           HBT_RUNTIME_CONFIG: .private/config.json
           HBT_WC_ISSUE: ${{ vars.HBT_WC_ISSUE }}
           HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}
-          HBT_CORRECTED_PERIODS_ENABLED: ${{ vars.HBT_CORRECTED_PERIODS_ENABLED }}
           HBT_SK_ONLY_ENABLED: ${{ vars.HBT_SK_ONLY_ENABLED }}
           HBT_SHADOW: ${{ vars.HBT_SHADOW }}
           HBT_SHADOW_FLOOR: ${{ secrets.HBT_SHADOW_FLOOR }}

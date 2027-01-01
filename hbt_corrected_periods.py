@@ -4,6 +4,9 @@ The ordinary period-enrichment block for all corrected IDs remains intact.
 The only permitted private manifest is exactly the reviewed digest below.
 No source, result, provider call or model logic lives here.
 """
+import csv
+import io
+from dataclasses import dataclass, field
 import hashlib
 import json
 import re
@@ -111,3 +114,70 @@ def enrich_corrected(raw_rows, corrected_rows, filename, league, fixes, verified
         # The input dictionaries are immutable from our perspective; no writes.
         out[event_id]=dict(fixed,first=item["first"],second=item["second"])
     return out
+
+
+@dataclass(frozen=True)
+class ResearchStage:
+    """Private in-memory research view; never contains a canonical write."""
+    overlay: bytes | None = field(repr=False)
+    rows: dict = field(repr=False)
+    status: str
+    staged_matches: int
+    staged_periods: int
+
+
+def _git_blob(raw):
+    return hashlib.sha1(f"blob {len(raw)}".encode() + b"\0" + raw).hexdigest()
+
+
+def stage_research_overlay(raw_csv, correction_json, candidate_manifest, source_state_sha,
+                           now, *, enabled=False, existing_overlay=None):
+    """Materialize exact private archive-only period view; OFF by default.
+
+    Inputs are immutable bytes from the reviewed private source snapshot.
+    Returned overlay bytes are the exact reviewed manifest, suitable only
+    for later separately approved private research persistence. This function
+    performs no I/O. Existing exact overlay replays with zero added periods.
+    """
+    if enabled is not True:
+        return ResearchStage(None, {}, "disabled", 0, 0)
+    return _stage_research(raw_csv, correction_json, candidate_manifest, source_state_sha,
+                           now, existing_overlay, PINNED_MANIFEST_SHA256)
+
+
+def _stage_research(raw_csv, correction_json, candidate_manifest, source_state_sha,
+                    now, existing_overlay, expected_sha):
+    verified = parse_verified(candidate_manifest, expected_sha)
+    event_id, item = next(iter(verified.items()))
+    if (source_state_sha != item["source_state_sha"] or
+            _git_blob(raw_csv) != item["raw_blob"] or
+            _git_blob(correction_json) != item["correction_blob"]):
+        raise ValueError("reviewed source snapshot mismatch")
+    fixes = json.loads(correction_json, object_pairs_hook=_unique_pairs)
+    from hbt_feed import corrected   # no live consumer; identical approved FT correction logic
+    rows, duplicates = {}, set()
+    reader = csv.DictReader(io.StringIO(raw_csv.decode("utf-8"), newline=""))
+    if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise ValueError("invalid source schema")
+    for row in reader:
+        key = row["id"]
+        if key in rows:
+            duplicates.add(key)
+        rows[key] = row
+    if event_id in duplicates:
+        raise ValueError("duplicate candidate identity")
+    fixed = corrected(rows, item["league"], fixes)
+    view = enrich_corrected(rows, fixed, item["file"], item["league"], fixes,
+                            verified, now, duplicates)
+    if event_id not in view or view[event_id] == fixed.get(event_id):
+        raise ValueError("candidate not applicable")
+    if (set(view) != set(fixed) or
+            any(view[key] != fixed[key] for key in fixed if key != event_id) or
+            {k for k in view[event_id] if view[event_id][k] != fixed[event_id][k]} != {"first", "second"}):
+        raise ValueError("unexpected archive view change")
+    # Exact replay is safe; partial or conflicting prior overlay is rejected.
+    if existing_overlay is not None:
+        if existing_overlay != candidate_manifest:
+            raise ValueError("existing overlay conflict")
+        return ResearchStage(candidate_manifest, view, "already_staged", 0, 0)
+    return ResearchStage(candidate_manifest, view, "candidate_ready", 1, 2)

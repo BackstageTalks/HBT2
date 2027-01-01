@@ -1,5 +1,7 @@
 """Synthetic-only tests; no private match identities, scores or credentials."""
 import copy
+import csv
+import io
 import hashlib
 import json
 import unittest
@@ -34,6 +36,50 @@ class CorrectedPeriodTests(unittest.TestCase):
         league=league or item["league"]
         fixed=corrected(raw,league,fixes)
         return c.enrich_corrected(raw,fixed,filename or item["file"],league,fixes,parsed(item) if verified is None else verified,now,duplicates)
+    def stage_fixture(self):
+        item, rows, fixes = fixture()
+        stream = io.StringIO(newline="")
+        writer = csv.DictWriter(stream, fieldnames=list(rows[item["id"]]))
+        writer.writeheader()
+        writer.writerows(rows.values())
+        raw = stream.getvalue().encode()
+        correction = json.dumps(fixes, sort_keys=True).encode()
+        item.update(raw_blob=c._git_blob(raw), correction_blob=c._git_blob(correction))
+        manifest = (json.dumps({"schema":1,"records":[item]}, sort_keys=True,
+                               separators=(",",":"))+"\n").encode()
+        return item, raw, correction, manifest
+
+    def test_archive_research_stage_and_replay(self):
+        item, raw, correction, manifest = self.stage_fixture()
+        digest = hashlib.sha256(manifest).hexdigest()
+        args = (raw, correction, manifest, item["source_state_sha"], NOW)
+        first = c._stage_research(*args, None, digest)
+        self.assertEqual((first.status, first.staged_matches, first.staged_periods),
+                         ("candidate_ready", 1, 2))
+        self.assertEqual(first.rows[item["id"]]["score"], item["score"])
+        self.assertEqual(first.rows[item["id"]]["first"], item["first"])
+        self.assertEqual(first.rows[item["id"]]["second"], item["second"])
+        self.assertEqual(first.overlay, manifest)
+        self.assertNotIn("rows=", repr(first))
+        replay = c._stage_research(*args, first.overlay, digest)
+        self.assertEqual((replay.status, replay.staged_matches, replay.staged_periods),
+                         ("already_staged", 0, 0))
+        self.assertEqual(replay.rows, first.rows)
+        with self.assertRaisesRegex(ValueError, "existing overlay conflict"):
+            c._stage_research(*args, b"wrong", digest)
+
+    def test_archive_stage_source_pin_and_off(self):
+        item, raw, correction, manifest = self.stage_fixture()
+        args = (raw, correction, manifest, item["source_state_sha"], NOW)
+        self.assertEqual(c.stage_research_overlay(*args).status, "disabled")
+        with self.assertRaises(ValueError):
+            c.stage_research_overlay(*args, enabled=True)
+        for i in (0, 1, 3):
+            bad = list(args)
+            bad[i] = bad[i] + (b"x" if i != 3 else "x")
+            with self.assertRaisesRegex(ValueError, "reviewed source snapshot mismatch"):
+                c._stage_research(*bad, None, hashlib.sha256(manifest).hexdigest())
+
     def test_exact_null_only(self):
         item,raw,fixes=fixture();old=copy.deepcopy(raw); old_fixes=copy.deepcopy(fixes)
         out=self.apply(item,raw,fixes)
