@@ -384,7 +384,10 @@ class Archive:
         d=self.safe(ROOT/folder)
         for f in sorted(d.glob("*.json")):
             require(re.fullmatch(r"[0-9a-f]{64}\.json",f.name) and not f.is_symlink(),"unexpected-state-files")
-            yield parse(f.read_bytes())
+            data=f.read_bytes()
+            if folder in ("grants","results"):
+                require(f.stem==hashlib.sha256(data).hexdigest(),"state-digest-mismatch")
+            yield parse(data)
     def check_claim(self,row,clock,claims):
         for old in claims:
             require(isinstance(old,dict),"invalid-claim")
