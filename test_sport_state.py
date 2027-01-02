@@ -145,6 +145,11 @@ class Transport(unittest.TestCase):
                 s.commit_and_push("settle")
         self.assertEqual(set(real(self.state,"diff","--name-only",base+"..HEAD").decode().splitlines()),
                          {"ledger.json","scores.csv","settlement-report.json"})
+        real(self.state,"reset","-q")
+        with patch.object(s,"git",side_effect=local):
+            s.commit_and_push("evening")        # the evening results may store the feed too, still no prices or counters
+        self.assertEqual(set(real(self.state,"diff","--name-only",base+"..HEAD").decode().splitlines()),
+                         {"ledger.json","scores.csv","settlement-report.json","feed/data.csv"})
         self.assertEqual(real(remote,"show",s.BRANCH+":usage.json"),b'{"day":"2030-01-01","calls":3}')
         self.assertEqual(real(remote,"show",s.BRANCH+":quotes.json"), b"{}")
 

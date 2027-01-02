@@ -1,0 +1,64 @@
+name: HBT evening results
+# Every half hour in the evening from cron-job.org. No prices, no new picks. Without a pick waiting for its result nothing is read.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: hbt-state
+  cancel-in-progress: false
+jobs:
+  results:
+    if: github.repository == 'BackstageTalks/HBT2' && github.ref == 'refs/heads/main' && vars.SPORT_SPLIT_ENABLED == 'on' && vars.HBT_DAILY == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline tests
+        run: |
+          python3 -m unittest -q >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Dependencies
+        run: |
+          python3 -m pip install -q lxml==6.0.2 >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Read private state and pinned static inputs
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m sport_state pull
+      - name: Look for the results of issued picks
+        id: result
+        env:
+          HBT_RUNTIME_CONFIG: .private/config.json
+          HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}
+          HBT_SK_ONLY_ENABLED: ${{ vars.HBT_SK_ONLY_ENABLED }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+        run: |
+          code=0
+          python3 -m hbt_settle --state state --evening >/dev/null 2>&1 || code=$?
+          echo "status=$code time=$(date -u +%FT%TZ)"
+          case "$code" in
+            0) ;;
+            2) echo problem=true >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - name: Save results
+        if: steps.result.outputs.looked == 'true'
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
+        run: python3 -m sport_state evening
+      - name: Send it to BlinQ
+        if: steps.result.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/display.yml/dispatches" -f ref=main >/dev/null 2>&1 || { echo status=failed; exit 1; }
+          echo status=ok
+      - name: Report a problem
+        if: steps.result.outputs.problem == 'true'
+        run: echo status=problem && exit 1

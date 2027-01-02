@@ -24,6 +24,10 @@ Before cutover record the state commit, manifest checksums and row counts. Confi
 
 `settle.yml` is dispatch-only and requires `SPORT_SPLIT_ENABLED=on` and a separate `HBT_SETTLE_ENABLED=on` gate. It shares the daily `hbt-state` concurrency group. This path refreshes the existing official public result pages and uses already cached feed finals. It does not fetch provider odds or feed data, reserve API calls, create offers, or auto-void missing results. Existing frozen predictions/quotes remain unchanged. The state writer stages only scores, ledger and a private settlement report; partial official-source failure is flagged. The current daily workflow and its schedules/rules are unchanged. Only dispatch after the cutover/approval owner verifies no competing writers. The existing display workflow identity and path are unchanged.
 
+`results.yml` (HBT evening results) is started every half hour in the evening by cron-job.org and needs `HBT_DAILY=on`. It reads
+nothing until an issued pick started at least 80 minutes ago; then only the source of that pick: the league's own page or one day
+of the results feed (at most four of its 100 requests a day). It never reads prices and never makes or voids a pick.
+
 ### Optional handball API.SH research pilot
 
 The manual `ash-research.yml` workflow is off unless the independent

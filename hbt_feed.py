@@ -147,16 +147,18 @@ def store(path, rows):
     write(path, out.getvalue())
 
 
-def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
+def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep, days=None):
+    """days: read only the matches of these UTC days, no leagues and no history (the evening results of hbt_settle.py)."""
     folder.mkdir(parents=True, exist_ok=True)
     index = folder / "index.json"
     state = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {"ids": {}, "seasons": {}}
     spent, left, report, problem, current, today = 0, None, [], None, season_of(now), False
 
-    def pages(path, reserve=RESERVE, **query):
-        """All rows of one list. The answer that reports the end of the daily limit is still used."""
+    def pages(path, reserve=RESERVE, start=0, each=None, **query):
+        """All rows of one list from offset start. The answer that reports the end of the daily limit is still used.
+        each(rows, next offset) gets every page at once, so a page that was read is not lost when the budget ends."""
         nonlocal spent, left
-        rows, total, offset = [], None, 0
+        rows, total, offset = [], None, start
         while total is None or offset < total:
             if spent >= calls:
                 raise Budget("budget of this run used")
@@ -175,32 +177,47 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
                 raise Stop(f"no totalCount at {path}")
             rows += body["data"]
             offset += PAGE
-            if not body["data"] and len(rows) < total:
+            if not body["data"] and start + len(rows) < total:
                 raise Stop(f"an empty page before the end at {path}")
+            if each:
+                each(body["data"], offset)
         return rows
 
+    def keep(day, matches):
+        """Store the matches of our leagues from a list of one day."""
+        changed = {}
+        for m in matches:
+            league, year = ours.get(m["league"]["id"]), m["league"].get("season")
+            # A January World Championship can use its calendar year while
+            # clubs still use last July's season. A daily page is never a
+            # complete season, so keep it out of the annual refresh index.
+            wc_daily = (wc_calendar() and league == "wc-men" and day.year > current
+                        and str(year) == str(day.year) and _on_utc_day(m, day))
+            if league and (f"{league}-{year}" in state["seasons"] or wc_daily):
+                changed.setdefault(f"{league}-{year}", {})[str(m["id"])] = row(m)
+        for name, rows in changed.items():
+            store(folder / f"{name}.csv", read(folder / f"{name}.csv") | rows)
+        return sum(map(len, changed.values()))
+
     try:
-        if len(state["ids"]) < len(LEAGUES):
+        if days is None and len(state["ids"]) < len(LEAGUES):
             found = {((x.get("country") or {}).get("name"), x.get("name")): x["id"] for x in pages("/leagues")}
             state["ids"] = {ours: found[(c, n)] for c, n, ours in LEAGUES if (c, n) in found}
             report += [f"unknown league {c} / {n}" for c, n, _ in LEAGUES if (c, n) not in found]
         ours = {v: k for k, v in state["ids"].items()}
-        for day in (now.date(), now.date() - timedelta(days=1)):
-            changed = {}
-            for m in pages("/matches", date=str(day)):
-                league, year = ours.get(m["league"]["id"]), m["league"].get("season")
-                # A January World Championship can use its calendar year while
-                # clubs still use last July's season. A daily page is never a
-                # complete season, so keep it out of the annual refresh index.
-                wc_daily = (wc_calendar() and league == "wc-men" and day.year > current
-                            and str(year) == str(day.year) and _on_utc_day(m, day))
-                if league and (f"{league}-{year}" in state["seasons"] or wc_daily):
-                    changed.setdefault(f"{league}-{year}", {})[str(m["id"])] = row(m)
-            for name, rows in changed.items():
-                store(folder / f"{name}.csv", read(folder / f"{name}.csv") | rows)
-            report.append(f"{day}: {sum(map(len, changed.values()))} matches of our leagues")
+        for day in (now.date(), now.date() - timedelta(days=1)) if days is None else ():
+            report.append(f"{day}: {keep(day, pages('/matches', date=str(day)))} matches of our leagues")
+        if days:        # a long list goes on in the next run where this one ended, every day for itself
+            later = state["evening"] = {k: v for k, v in state.get("evening", {}).items() if k in map(str, days)}
+        for day in days or ():
+            def page(matches, offset):
+                keep(day, matches)
+                later[str(day)] = offset
+
+            pages("/matches", start=later.get(str(day), 0), each=page, date=str(day))
+            later.pop(str(day), None)
         today = True
-        for season in range(current, current - back - 1, -1):
+        for season in range(current, current - back - 1, -1) if days is None else ():
             for _, _, league in LEAGUES:
                 name, done = f"{league}-{season}", state["seasons"].get(f"{league}-{season}")
                 if league not in state["ids"] or done and (season < current or (now - datetime.fromisoformat(done["read"])).days < 7):
@@ -211,7 +228,7 @@ def run(folder, key, now, calls=60, back=1, opener=None, pause=time.sleep):
                 report.append(f"{name}: {len(rows)}")
     except Budget as stop:
         report.append(f"stopped: {stop}")
-        if not today:       # the history may wait, the matches of the day may not
+        if not today and not (days and state.get("evening")):       # the history and the next page may wait, the matches of the day may not
             problem = f"feed: the matches of the day were not read: {stop}"
     except Stop as stop:
         problem = f"feed: {stop}"

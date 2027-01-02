@@ -94,7 +94,7 @@ class ResultsOnly(unittest.TestCase):
 
     def test_corrupt_refresh_does_not_replace_state(self):
         before={p.name:p.read_bytes() for p in self.state.iterdir()}
-        def corrupt(state,target):
+        def corrupt(state,target,only=()):
             p=target/"scores.csv";self.write_rows(p,self.rows[1:]);return p,{"failed":[],"problems":[]}
         with mock.patch.object(hbt_settle,"refresh",side_effect=corrupt),self.assertRaises(ValueError):
             hbt_settle.run(self.state,DAY+timedelta(days=1))
@@ -116,6 +116,44 @@ class ResultsOnly(unittest.TestCase):
         for wrong in (dict(real,league="different"),dict(real,home_team_id="other")):
             with mock.patch.object(hbt_feed,"load",side_effect=lambda folder,now,settlement: settlement.append(wrong)),self.assertRaises(ValueError):
                 hbt_settle.run(self.state,DAY+timedelta(days=1),update=False)
+
+    def test_evening_reads_nothing_until_a_pick_should_be_over(self):
+        start=min(hbt.utc(p["start_utc"]) for p in self.ledger["picks"])
+        before={p.name:p.read_bytes() for p in self.state.iterdir()}
+        self.strict()
+        with mock.patch.object(hbt_settle,"refresh",side_effect=AssertionError("no request")):
+            for when in (start-timedelta(hours=1),start+timedelta(minutes=79),start+timedelta(days=2)):
+                self.assertIsNone(hbt_settle.evening(self.state,when))
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.state.iterdir()})
+
+    def test_evening_reads_only_the_source_of_the_waiting_pick(self):
+        start=max(hbt.utc(p["start_utc"]) for p in self.ledger["picks"])
+        when,league=start+timedelta(hours=2),self.ledger["picks"][0]["league"]
+        final=played(self.rows,1,"t00","t11",33,20)[-1]
+        seen=[]
+        def feed(folder,key,now,calls,opener=None,days=None):
+            seen.append((calls,days)); return {"problem":None}
+        with mock.patch.dict(os.environ,{"RAPIDAPI_KEY":"synthetic-only"}),mock.patch.object(hbt_settle,"OFFICIAL",set()), \
+                mock.patch.object(hbt_feed,"run",side_effect=feed),mock.patch.object(hbt_settle,"refresh",side_effect=AssertionError("official")), \
+                mock.patch.object(hbt_feed,"load",side_effect=lambda folder,now,settlement: settlement.append(final)):
+            report=hbt_settle.evening(self.state,when)
+        self.assertEqual(seen,[(hbt_settle.EVENING_CALLS,[start.date()])])
+        self.assertEqual((report["newly_settled"]["picks"],report["feed_problem"]),(1,None))
+        with mock.patch.object(hbt_settle,"OFFICIAL",{league}),mock.patch.object(hbt_feed,"run",side_effect=AssertionError("feed")), \
+                mock.patch.object(hbt_feed,"load",return_value=None),mock.patch.object(hbt_settle,"refresh",return_value=(None,{"failed":[],"problems":[]})) as page, \
+                mock.patch.object(hbt,"scores",return_value=self.rows):
+            hbt_settle.evening(self.state,when)
+        self.assertEqual(page.call_args.args[2],{league})
+        self.assertTrue(report["changed"])
+
+    def test_evening_publishes_a_corrected_result_too(self):
+        def look(goals,when):
+            with mock.patch.object(hbt_feed,"load",side_effect=lambda folder,now,settlement: settlement.append(played(self.rows,1,"t00","t11",*goals)[-1])):
+                return hbt_settle.run(self.state,when,update=False)
+        look((33,20),DAY+timedelta(hours=30))
+        report=look((20,33),DAY+timedelta(hours=31))
+        self.assertEqual((report["newly_settled"],report["changed"]),({"picks":0,"forecasts":0},True))
+        self.assertFalse(look((20,33),DAY+timedelta(hours=32))["changed"])
 
     def test_verified_cached_final_settles_without_touching_feed(self):
         self.strict()

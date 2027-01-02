@@ -54,6 +54,18 @@ class Update(unittest.TestCase):
                 hdb.main()
             self.assertEqual([f["league"] for f in json.loads((root / "fixtures.json").read_text())], ["de-hbl"])
 
+    def test_only_reads_the_asked_league_and_keeps_the_other_fixtures(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, read = Path(folder), []
+            hdb.save(root / "scores.csv", [])
+            (root / "teams.json").write_text("{}")
+            (root / "fixtures.json").write_text(json.dumps([dict(event_id="x", league="es-asobal", start_utc="2099-01-01T18:00:00+00:00")]))
+            sources = {l: lambda year, l=l: read.append(l) or [game(hours=9999)] for l in ("de-hbl", "es-asobal")}
+            with mock.patch.object(hdb, "SOURCES", sources), mock.patch("builtins.print"), \
+                    mock.patch("sys.argv", ["x", "--only", "de-hbl", "--scores", str(root / "scores.csv"), "--teams", str(root / "teams.json"), "--fixtures", str(root / "fixtures.json")]):
+                hdb.main()
+            self.assertEqual((read, "x" in [f["event_id"] for f in json.loads((root / "fixtures.json").read_text())]), (["de-hbl"], True))
+
     def test_playoff_meeting_live_score_and_forfeit_are_left_out(self):
         stored, _, _ = self.merge(game(hours=-2000))
         self.assertEqual(self.merge(game(identifier="hbl:2"), stored=stored), ([], [], []))

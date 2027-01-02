@@ -248,11 +248,14 @@ def main():
     for name in ("scores", "teams", "fixtures"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--only", action="append", choices=sorted(SOURCES), help="read only this league; may be repeated")
     a = parser.parse_args()
     now, fetched, failed = datetime.now(UTC), {}, []
     with a.scores.open(encoding="utf-8", newline="") as file:
         stored = list(csv.DictReader(file))
     for league, source in SOURCES.items():      # one broken page never stops the other leagues
+        if a.only and league not in a.only:
+            continue
         try:
             try:
                 fetched[league] = source(season(now))
@@ -266,7 +269,7 @@ def main():
     before = [dict(r) for r in stored]
     new, ahead, more = merge(stored, fetched, json.loads(a.teams.read_text(encoding="utf-8")), now)
     if a.fixtures.exists():     # an unread league keeps its last fixtures; a pick still needs a price at the same time
-        broken = {f.split(":")[0] for f in failed}
+        broken = {f.split(":")[0] for f in failed} | (set(SOURCES) - set(a.only) if a.only else set())
         kept = [f for f in json.loads(a.fixtures.read_text(encoding="utf-8")) if f["league"] in broken and hbt.utc(f["start_utc"]) > now]
         ahead = sorted(ahead + kept, key=lambda f: (f["start_utc"], f["event_id"]))
     if not a.dry_run:
