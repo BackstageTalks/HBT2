@@ -39,6 +39,8 @@ jobs:
           HBT_WC_ISSUE: ${{ vars.HBT_WC_ISSUE }}
           HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}
           HBT_SK_ONLY_ENABLED: ${{ vars.HBT_SK_ONLY_ENABLED }}
+          HBT_NHF_HISTORY: ${{ vars.HBT_NHF_HISTORY }}
+          HBT_NHF_MANIFEST_SHA256: ${{ secrets.HBT_NHF_MANIFEST_SHA256 }}
           HBT_SHADOW: ${{ vars.HBT_SHADOW }}
           HBT_SHADOW_FLOOR: ${{ secrets.HBT_SHADOW_FLOOR }}
           PULSE_HBTBT: ${{ vars.HBT_ODDS != 'off' && secrets.PULSE_HBTBT || '' }}
