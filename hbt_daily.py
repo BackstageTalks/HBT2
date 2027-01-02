@@ -70,7 +70,9 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
     rows, fixtures, teams = rows + nations + more_rows, fixtures + more_fixtures, {**teams, **national, **more_teams}
     rows, nhf_note = hbt_nhf_history.load(state, rows, fixtures, settlement, ledger, now)
     if nhf_note:
-        info.append(nhf_note)
+        # Enabled-but-withheld history must fail the normal workflow health
+        # check while letting the existing model publish safely.
+        (notes if nhf_note == hbt_nhf_history.FAILURE_NOTE else info).append(nhf_note)
     names = load(private_path("names.json"), {"teams": {}})["teams"]        # the bookmakers' spellings, proved by results
     for team, spellings in names.items():
         if team in teams:
