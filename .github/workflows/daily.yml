@@ -37,6 +37,7 @@ jobs:
           SPORT_DATA_TOKEN: ${{ secrets.SPORT_DATA_TOKEN }}
           HBT_RUNTIME_CONFIG: .private/config.json
           HBT_WC_ISSUE: ${{ vars.HBT_WC_ISSUE }}
+          HBT_VERIFIED_LOW_TOTAL: ${{ vars.HBT_VERIFIED_LOW_TOTAL }}
           HBT_WC_CALENDAR: ${{ vars.HBT_WC_CALENDAR }}
           HBT_SK_ONLY_ENABLED: ${{ vars.HBT_SK_ONLY_ENABLED }}
           HBT_SHADOW: ${{ vars.HBT_SHADOW }}
