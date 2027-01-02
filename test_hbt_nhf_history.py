@@ -6,8 +6,8 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import tempfile
 import unittest
+from unittest.mock import patch
 
 import hbt_nhf_history as nhf
 
@@ -123,8 +123,8 @@ class TestNHFHistory(unittest.TestCase):
         self.assertIsNone(info)
 
     def test_on_missing_manifest_fails_closed(self):
-        with tempfile.TemporaryDirectory() as path:
-            rows, info = nhf.load(Path(path), self.rows, self.fixtures, self.settlement,
+        with patch("pathlib.Path.read_bytes", side_effect=FileNotFoundError):
+            rows, info = nhf.load(Path("."), self.rows, self.fixtures, self.settlement,
                                    self.ledger, NOW, {nhf.FLAG:"on", nhf.PIN:"0"*64})
             self.assertIs(rows, self.rows)
             self.assertEqual(info, "NHF history: validation unavailable; no overlay")
