@@ -92,6 +92,10 @@ class Offer(unittest.TestCase):
         self.assertEqual(o.proven(report), [])
         report["sections"]["TOP"]["settled"] = 200
         report["goals_log_loss"] = {"matches": 200, "model": .68, "market": .69}
+        self.assertEqual(o.proven(report), ["TOP"])
+        report["sections"]["GOALS"] = dict(settled=200, roi=-.01, clv=.02, clv_picks=100)
+        self.assertEqual(o.proven(report), ["TOP"])
+        report["sections"]["GOALS"]["roi"] = .01
         self.assertEqual(o.proven(report), ["TOP", "GOALS"])
         report["sections"]["TOP"]["clv"] = -.01
         self.assertEqual(o.proven(report), ["GOALS"])
