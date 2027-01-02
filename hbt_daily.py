@@ -17,6 +17,7 @@ import time
 
 import hbt
 import hbt_feed
+import hbt_nhf_history
 import hbt_nations
 import hbt_offer
 import hbt_pulse
@@ -67,6 +68,9 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
     settlement, _ = hbt_nations.join(settlement, [])
     settlement = rows + nations + settlement
     rows, fixtures, teams = rows + nations + more_rows, fixtures + more_fixtures, {**teams, **national, **more_teams}
+    rows, nhf_note = hbt_nhf_history.load(state, rows, fixtures, settlement, ledger, now)
+    if nhf_note:
+        info.append(nhf_note)
     names = load(private_path("names.json"), {"teams": {}})["teams"]        # the bookmakers' spellings, proved by results
     for team, spellings in names.items():
         if team in teams:
