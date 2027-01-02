@@ -56,6 +56,9 @@ jobs:
             echo "problem=true" >> "$GITHUB_OUTPUT"
             [ "$code" = 2 ] || echo "crashed=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Check private daily quality
+        if: steps.run.outputs.quality_warning == 'true'
+        run: echo "::warning::Review private handball coverage and daily offer quality"
       - name: Monthly reserve warning
         if: steps.run.outputs.low_reserve == 'true'
         run: echo "::warning::Handball monthly price reserve at risk"

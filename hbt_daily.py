@@ -97,6 +97,11 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
     report = {"run_utc": now.isoformat(), "day": offered["day"], "picks_today": offered["picks_today"], "skipped": offered["skipped"],
               "proven": hbt_offer.proven(settled), "notes": notes, "look": look, "info": info,
               **{k: settled[k] for k in ("sections", "priced_matches", "log_loss", "goals_log_loss")}}
+    from hbt_quality import audit
+    persisted = load(state / "ledger.json", {})
+    if persisted != ledger:
+        raise ValueError("ledger readback mismatch")
+    report["quality"] = audit(persisted, report, hbt_nations.LEAGUE)
     save(state / "report.json", report)
     if os.environ.get("HBT_SHADOW") == "on":
         try:
@@ -143,6 +148,9 @@ def main():
                                    env=dict(os.environ, SPORT_DATA_TOKEN=state_token))) if a.keep_usage else None
     report = run(a.state, load(private_path("teams.json"), {}), datetime.now(timezone.utc), odds=not a.no_odds, keep_usage=keep,
                  clock=lambda: datetime.now(timezone.utc))
+    if report["quality"]["alerts"] and os.getenv("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("quality_warning=true", file=output)
     if not signal_reserve(report):
         return 2  # save state, report a problem
     print(json.dumps({"time": report["run_utc"], "counts": report["picks_today"],

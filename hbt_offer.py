@@ -49,7 +49,7 @@ def day_of(when):
     return when.astimezone(LOCAL).date()
 
 
-def books(e, quotes, as_of):
+def books(e, quotes, as_of, observed=None):
     """Newest valid board of every bookmaker, usable at as_of."""
     newest = {}
     strict = hbt_sk.enabled()
@@ -69,6 +69,8 @@ def books(e, quotes, as_of):
                 key = hbt_sk.LEGACY_NAMES[q["sk_source"]["endpoint"]]
             if key not in newest or seen > newest[key][0]:
                 newest[key] = (seen, name, board)
+    if observed is not None:
+        observed.update({name: seen.isoformat() for seen, name, _ in newest.values()})
     return {name: board for _, name, board in newest.values()}
 
 
@@ -95,7 +97,8 @@ def consensus(boards, sides):
 
 def market(e, quotes, as_of, only_line=None):
     """only_line: the goal line of an issued pick, whatever line is most common later."""
-    boards = books(e, quotes, as_of)
+    observed = {}
+    boards = books(e, quotes, as_of, observed)
     winner = consensus({b: x["1x2"] for b, x in boards.items() if "1x2" in x}, SIDES)
     lines = {}
     for b, x in boards.items():
@@ -111,6 +114,9 @@ def market(e, quotes, as_of, only_line=None):
         goals = consensus(lines[line], ("over", "under"))
         if goals:
             goals["line"] = line
+    for board in (winner, goals):
+        if board:
+            board["observed_utc"] = {s: observed[b] for s, b in board["bookmaker"].items()}
     return winner, goals
 
 
@@ -130,7 +136,7 @@ def forecast(e, model, quotes, as_of):
     used = pool(mine, winner["p"]) if winner else mine
     row = {k: e[k] for k in hbt.FIELDS[1:5]}
     row.update(event_id=e["event_id"], start_utc=e["start_utc"].isoformat(), issued_utc=as_of.isoformat(),
-               day=str(day_of(e["start_utc"])), model_version=v1.VERSION, basis="blend" if winner else "model",
+               day=str(day_of(e["start_utc"])), history_games=p["games"], model_version=v1.VERSION, basis="blend" if winner else "model",
                model=mine, probability=used, market=winner, margin=p["margin"], total=p["total"], goals=goals)
     if goals:
         expected = goals["line"] + p["total_sd"] * NormalDist().inv_cdf(goals["p"]["over"])     # what the prices expect
@@ -146,6 +152,9 @@ def candidates(f):
 
     def pick(section, side, p, board, rank, **more):
         return dict(base, section=section, side=side, probability=p, rank=rank,
+                    model_version=f.get("model_version"), selection_rule=VERSION,
+                    history_games=f.get("history_games"),
+                    observed_utc=(board or {}).get("observed_utc", {}).get(side),
                     odds=board["odds"][side] if board else None,
                     bookmaker=board["bookmaker"][side] if board else None, **more)
     out = []
@@ -320,7 +329,10 @@ def proven(report):
     ok, s, g = [], report["sections"], report["goals_log_loss"]
     if s["TOP"]["settled"] >= PROOF and s["TOP"]["roi"] > 0 and s["TOP"]["clv_picks"] >= PROOF / 2 and s["TOP"]["clv"] > 0:
         ok.append("TOP")
-    if g["matches"] >= PROOF and g["model"] < g["market"]:
+    goals = report["sections"].get("GOALS", {})
+    if (g["matches"] >= PROOF and g["model"] < g["market"]
+            and goals.get("settled", 0) >= PROOF and goals.get("roi", 0) > 0
+            and goals.get("clv_picks", 0) >= PROOF / 2 and goals.get("clv", 0) > 0):
         ok.append("GOALS")
     return ok
 
