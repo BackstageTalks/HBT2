@@ -22,6 +22,7 @@ RAW_ROWS = 190
 MANIFEST = "nhf-no-women-2025-candidates.json"
 FLAG = "HBT_NHF_HISTORY"
 PIN = "HBT_NHF_MANIFEST_SHA256"
+FAILURE_NOTE = "NHF history: validation unavailable; no overlay"
 
 
 class Rejected(ValueError):
@@ -153,5 +154,5 @@ def load(state, model_rows, fixtures, settlement, ledger, now, environ=None):
                                 (state / "research" / MANIFEST).read_bytes(),
                                 env.get(PIN, ""), model_rows, fixtures, settlement, ledger, now)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
-        return model_rows, "NHF history: validation unavailable; no overlay"
+        return model_rows, FAILURE_NOTE
     return merged, f"NHF history: {count} historical model results"
