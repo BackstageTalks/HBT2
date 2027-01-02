@@ -73,12 +73,28 @@ def winner_coverage(ledger, nations):
             first[key] = issued, f
     available = {f["day"] for _, f in first.values()}
     current = {p["day"] for p in ledger["picks"] if p["section"] == "TOP"}
-    def score(floor):
+    def score(floor, fill_once=False):
         selected = []
-        for _, f in first.values():
-            side = max(f["model"], key=f["model"].get)
-            if side != "draw" and f["model"][side] >= floor:
-                selected.append((f, side))
+        # Evaluate whole simultaneous batches. A later high-rated match cannot
+        # cancel the one earlier addition. No results or prices enter selection.
+        batches = defaultdict(list)
+        for issued, f in first.values():
+            batches[f["day"], issued].append(f)
+        covered = set()
+        for (day, _), batch in sorted(batches.items()):
+            candidates = []
+            for f in batch:
+                side = max(f["model"], key=f["model"].get)
+                if side != "draw":
+                    candidates.append((f, side))
+            picks = [(f,s) for f,s in candidates if f["model"][s] >= floor]
+            if fill_once and not picks and day not in covered and candidates:
+                best = min(candidates, key=lambda x: (-x[0]["model"][x[1]], x[0]["event_id"]))
+                if best[0]["model"][best[1]] >= .60:
+                    picks = [best]
+            if picks:
+                covered.add(day)
+                selected.extend(picks)
         active = {f["day"] for f, _ in selected}
         done = [(f, side) for f, side in selected if f.get("result") in ("home", "away", "draw")]
         wins = [f for f, side in done if f["result"] == side]
@@ -86,4 +102,5 @@ def winner_coverage(ledger, nations):
                     additional_days=len(active-current), winning_days=len({f["day"] for f in wins}),
                     unpriced=sum(not f.get("market") for f, _ in selected),
                     settled=len(done), wins=len(wins), hit=len(wins)/len(done) if done else None)
-    return {"p70": score(.70), "p80": score(.80)}
+    return {"p60": score(.60), "p70": score(.70), "p80": score(.80),
+            "p70_first_gap": score(.70, fill_once=True)}

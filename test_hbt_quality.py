@@ -37,3 +37,19 @@ class Quality(unittest.TestCase):
         self.assertEqual(r["p70"]["wins"],1)
         self.assertEqual(r["p70"]["unpriced"],1)
         self.assertEqual(r["p80"]["settled"],0)
+
+    def test_one_gap_pick_survives_later_batch(self):
+        from hbt_quality import winner_coverage
+        def fixture_row(key, chance, hour, result):
+            return dict(event_id=key, league="l", day="2030-01-01", result=result,
+                        start_utc="2030-01-01T12:00:00+00:00",
+                        issued_utc=f"2030-01-01T{hour}:00:00+00:00",
+                        model=dict(home=chance,draw=.1,away=.9-chance))
+        a = [fixture_row("a",.61,"08","home"), fixture_row("b",.65,"08","away"),
+             fixture_row("c",.69,"09","home"), fixture_row("d",.8,"10","home")]
+        def run(rows):
+            return winner_coverage(dict(forecasts=rows,picks=[]),"wc")["p70_first_gap"]
+        self.assertEqual(run(a),run(a[::-1]))
+        self.assertEqual(run(a)["settled"],2)
+        self.assertEqual(run(a)["wins"],1)
+        self.assertEqual(run([fixture_row("x",.59,"08","home")])["issued"],0)
