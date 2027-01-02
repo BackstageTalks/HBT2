@@ -109,7 +109,7 @@ def prepare(raw, manifest_bytes, pin, model_rows, fixtures, settlement, ledger, 
         need(r["official"] == "https://www.handball.no/system/kamper/kamp/?matchid=" + event_id[4:]
              and r["status"] == "Finished" and r["evidence"] in (
                  "nhf", "nhf_cached+hux_time", "club_ft_ht+hux_id_time",
-                 "club_ft+hux_id_time; held_secondary_ht_13-10"), "result provenance")
+                 "club_ft+hux_id_time; held_secondary_ht"), "result provenance")
         home, away = r["home_id"], r["away_id"]
         need(home != away and r["home"] in names.get(home, ()) and r["away"] in names.get(away, ())
              and (home, away) not in pairs, "team crosswalk or regular pair")
