@@ -228,7 +228,26 @@ def regulation(r):
         return None
     if r["status"] != "Finished":
         score = (first[0] + second[0], first[1] + second[1]) if first and second else None
-    return score if score and sum(score) >= 30 else None      # less is a forfeit
+    return score if score and sum(score) >= 30 else None      # conservative forfeit cutoff
+
+
+# One official, independently corroborated regulation result below the generic
+# 30-goal forfeit cutoff.  Keep the entire provider row, file, and fixture
+# identity pinned: do not infer validity for any other low-scoring game.
+# RFEBM official result: https://resultadosbalonmano.isquad.es/resultados_completos.php?id=1031130&seleccion=0
+# Club's exact half/final evidence: https://cbmelche.es/nicole-morales-marca-la-diferencia-16-12/
+_LOW_TOTAL_ROW = dict(zip(FIELDS, ("152100865", "2026-03-18T19:00:00.000Z",
+    "848380", "BM Elche Women", "850082", "Guardés Women",
+    "Finished", "16-12", "8-2", "8-10", "23")))
+_LOW_TOTAL_FILE = "es-women-2025.csv"
+_LOW_TOTAL_LEAGUE = "es-women"
+
+
+def _verified_low_total(row):
+    """Bypass only the exact independently verified 60-minute result."""
+    if row == _LOW_TOTAL_ROW:
+        return (16, 12)
+    return None
 
 
 def _wc_duplicate(copies, now):
@@ -272,11 +291,30 @@ def load(folder, now, settlement=None):
     fixes = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     period_enrichments = load_manifest(folder)
     championship = defaultdict(list)
+    # Separate, default-off proof; any duplicate native ID in a loaded feed
+    # (including a different season or country) withholds this exception.
+    low_total_on = os.environ.get("HBT_VERIFIED_LOW_TOTAL") == "on"
+    low_total_id = _LOW_TOTAL_ROW["id"]
+    low_total_seen = 0
+    low_total_same_match = 0
+    low_total_raw = None
     for path in sorted(folder.glob("*-20??.csv")):
         league = path.stem[:-5]
         if league not in {x[2] for x in LEAGUES} - OFFICIAL:
             continue
         raw_rows, duplicates = read_with_duplicates(path)
+        if low_total_on and league == _LOW_TOTAL_LEAGUE:
+            # A second native ID for the same kickoff and unordered teams
+            # is ambiguous even if the primary proof row itself is unique.
+            for key, raw in raw_rows.items():
+                if {raw["home_id"], raw["away_id"]} == {_LOW_TOTAL_ROW["home_id"], _LOW_TOTAL_ROW["away_id"]}:
+                    if datetime.fromisoformat(raw["start_utc"].replace("Z", "+00:00")) == datetime.fromisoformat(_LOW_TOTAL_ROW["start_utc"].replace("Z", "+00:00")):
+                        low_total_same_match += 2 if key in duplicates else 1
+        if low_total_on and low_total_id in raw_rows:
+            low_total_seen += 2 if low_total_id in duplicates else 1
+            if (path.name == _LOW_TOTAL_FILE and league == _LOW_TOTAL_LEAGUE
+                    and low_total_id not in fixes and low_total_id not in duplicates):
+                low_total_raw = raw_rows[low_total_id]
         rows = enriched(corrected(raw_rows, league, fixes), path.name, period_enrichments, now,
                         set(fixes) | duplicates)
         if league == "wc-men" and wc_calendar():
@@ -295,6 +333,12 @@ def load(folder, now, settlement=None):
             warnings.warn(f"World Championship season conflicts withheld: {conflicts}", RuntimeWarning)
     for league, rows in every.items():
         done = {k: regulation(r) for k, r in rows.items()}
+        if (low_total_on and low_total_seen == 1 and low_total_same_match == 1
+                and league == _LOW_TOTAL_LEAGUE
+                and low_total_raw is not None and low_total_raw == rows.get(low_total_id)):
+            # Never override a valid generic result or a provider correction.
+            if done[low_total_id] is None:
+                done[low_total_id] = _verified_low_total(low_total_raw)
         when = lambda r: datetime.fromisoformat(r["start_utc"].replace("Z", "+00:00"))
         eligible = len({(when(r), r["home_id"], r["away_id"]) for k, r in rows.items() if done[k] and when(r) <= now and r["home_id"] != r["away_id"]}) >= MIN_HISTORY or league == "wc-men"
         played = Counter()
