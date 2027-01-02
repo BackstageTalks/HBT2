@@ -99,7 +99,7 @@ def run(state, teams, now, odds=True, update=True, opener=None, keep_usage=None,
               **{k: settled[k] for k in ("sections", "priced_matches", "log_loss", "goals_log_loss")}}
     from hbt_quality import audit
     persisted = load(state / "ledger.json", {})
-    if persisted != ledger:
+    if persisted != json.loads(json.dumps(ledger, allow_nan=False)):
         raise ValueError("ledger readback mismatch")
     report["quality"] = audit(persisted, report, hbt_nations.LEAGUE)
     save(state / "report.json", report)

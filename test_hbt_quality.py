@@ -25,3 +25,15 @@ class Quality(unittest.TestCase):
         q = audit(offer.empty(), dict(day="x", notes=[], look=[], skipped={}, picks_today={}), "n")
         self.assertEqual(q["alerts"], ["zero_no_observed_slate"])
         self.assertEqual(list(map(history_band, [None, 4, 5, 15])), ["unknown", "1-4", "5-14", "15+"])
+
+    def test_prediction_only_does_not_reprice_or_count_nations(self):
+        from hbt_quality import winner_coverage
+        f = dict(event_id="X", league="l", day="2030-01-01", result="home",
+                 start_utc="2030-01-01T12:00:00+00:00",issued_utc="2030-01-01T08:00:00+00:00",
+                 model=dict(home=.75,draw=.1,away=.15))
+        other = dict(f, model=dict(home=.9,draw=.05,away=.05),issued_utc="2030-01-01T09:00:00+00:00")
+        r = winner_coverage(dict(forecasts=[other,f,dict(f,event_id="Y",league="wc")],picks=[]),"wc")
+        self.assertEqual(r["p70"]["additional_days"],1)
+        self.assertEqual(r["p70"]["wins"],1)
+        self.assertEqual(r["p70"]["unpriced"],1)
+        self.assertEqual(r["p80"]["settled"],0)
