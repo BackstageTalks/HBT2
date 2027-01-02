@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -128,3 +129,70 @@ class TestNHFHistory(unittest.TestCase):
                                    self.ledger, NOW, {nhf.FLAG:"on", nhf.PIN:"0"*64})
             self.assertIs(rows, self.rows)
             self.assertEqual(info, "NHF history: validation unavailable; no overlay")
+
+    def daily_case(self, available):
+        import hbt_daily as daily
+
+        fixture = {"event_id": "hh:future", "league": "no-women",
+                   "start_utc": (NOW + timedelta(hours=2)).isoformat(),
+                   "home_team_id": "no-women:100", "away_team_id": "no-women:101"}
+        self.fixtures = [fixture]
+        self.ledger = dict(self.ledger, version=daily.hbt_offer.VERSION)
+        self.ledger["picks"].append({"event_id": "hh:prior", "result": "win"})
+        frozen = deepcopy((self.rows, self.fixtures, self.settlement, self.ledger))
+        calls = []
+        offered = {"day": str(NOW.date()), "picks_today": {}, "skipped": {}}
+        settled = {"late": [], "sections": {}, "priced_matches": 0, "log_loss": {}, "goals_log_loss": {}}
+
+        def get_state(path, default):
+            return self.ledger if path.name == "ledger.json" else default
+
+        def raw_feed(folder, at, settlements):
+            calls.append("feed")
+            settlements.extend(self.settlement)
+            return self.rows, self.fixtures, {}, set()
+
+        def read(path):
+            calls.append("raw" if path.suffix == ".csv" else "manifest")
+            return self.raw if path.suffix == ".csv" else self.encoded()
+
+        def settle(rows, ledger, at, quotes, off):
+            calls.append("settlement")
+            self.assertEqual(rows, frozen[2])
+            self.assertEqual(ledger, frozen[3])
+            return ledger, settled
+
+        def offer(rows, fixtures, quotes, at, ledger):
+            calls.append("offer")
+            self.assertEqual(rows[:190], frozen[0])
+            self.assertEqual(len(rows), 202 if available else 190)
+            self.assertEqual(fixtures, frozen[1])
+            self.assertEqual(ledger, frozen[3])
+            return ledger, offered
+
+        pin = hashlib.sha256(self.encoded()).hexdigest() if available else "0"*64
+        with patch.dict(os.environ, {nhf.FLAG:"on", nhf.PIN:pin, "HBT_SHADOW":"off"}), \
+             patch.object(daily, "load", side_effect=get_state), patch.object(daily, "save"), \
+             patch.object(daily.hbt, "scores", return_value=[]), \
+             patch.object(daily.hbt_feed, "load", side_effect=raw_feed), \
+             patch.object(daily.hbt_nations, "history", return_value=([], {})), \
+             patch.object(daily.hbt_nations, "join", side_effect=lambda rows, fixtures: (rows, fixtures)), \
+             patch.object(daily.hbt_offer, "settle", side_effect=settle), \
+             patch.object(daily.hbt_offer, "offer", side_effect=offer), \
+             patch.object(daily.hbt_offer, "proven", return_value=[]), \
+             patch.object(Path, "read_bytes", read):
+            report = daily.run(Path("unused"), {}, NOW, odds=False, update=False)
+
+        self.assertEqual(calls, ["feed", "raw", "manifest", "settlement", "offer"])
+        self.assertEqual((self.rows, self.fixtures, self.settlement, self.ledger), frozen)
+        return report
+
+    def test_daily_offer_only_integration(self):
+        report = self.daily_case(True)
+        self.assertIn("NHF history: 12 historical model results", report["info"])
+        self.assertEqual(report["notes"], [])
+
+    def test_daily_enabled_withheld_is_health_problem(self):
+        report = self.daily_case(False)
+        self.assertEqual(report["notes"], [nhf.FAILURE_NOTE])
+        self.assertNotIn(nhf.FAILURE_NOTE, report["info"])
